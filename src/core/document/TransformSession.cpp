@@ -210,11 +210,11 @@ EditResult<std::shared_ptr<TransformSession>> TransformSession::beginMoveLayers(
     s->m_selection = doc.selection();
     for (const LayerId id : ids.value()) {
         const LayerNode* n = doc.layer(id);
-        const QRect box = transform_edits::contentBox(*n);
+        const QRect box = transform_edits::maskedBox(*n);
         if (box.isEmpty())
             continue;
         s->m_moved.push_back({id, n->pixels, n->props.maskLinked ? n->mask : std::nullopt, box});
-        s->m_box |= box;
+        s->m_box |= transform_edits::contentBox(*n);
     }
     if (s->m_moved.empty())
         return R::failure(EditError::NoChange);

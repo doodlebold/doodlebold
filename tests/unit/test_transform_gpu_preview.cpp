@@ -9,8 +9,11 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
+#include <utility>
 
 using namespace doodlebold;
 using H = TransformSession::Handle;
@@ -358,6 +361,69 @@ TEST(TransformSessionGpuPreview, StylesFloatWithAFolder) {
         const QImage dragged = movedPreview(s->floatingPreview(), moved.toPoint());
         s->endDrag();
         EXPECT_LE(mostApart(dragged, s->image()), kEightBits);
+    }
+}
+
+// A masked folder moved or transformed takes along what its mask shows of the strokes and shadows of the layers in it, which reach past
+// their paint: a move leaves the same picture elsewhere, and every other shape a stroke on each side.
+TEST(TransformEdits, FolderMaskTakesInnerStyles) {
+    constexpr int kStroke = 6;  // px, strokeAndShadow's
+    const QRect paint(100, 60, 40, 40);
+    const QPoint offset(40, 25);
+    const auto maskedFolder = [&](Document& doc) {
+        redSquare(doc);
+        const LayerId layer = doc.currentLayerId();
+        const LayerId folder = doc.addFolder().value();
+        EXPECT_TRUE(doc.moveLayers({layer}, folder, 0));
+        EXPECT_TRUE(doc.pasteLayerStyles({layer}, strokeAndShadow()));
+        EXPECT_TRUE(doc.setSelection(selection::rectangle(kCanvas, QRectF(paint).adjusted(-20, -20, 20, 20), false)));
+        EXPECT_TRUE(doc.addLayerMask(folder));
+        doc.setMaskTarget(false);
+        doc.setCurrentLayer(folder);
+        return folder;
+    };
+    using transform::Interpolation;
+    using transform::Quad;
+    const Quad there = Quad::of(QRectF(paint.translated(offset)));
+    const Quad larger = Quad::of(QRectF(100, 60, 80, 70));
+    const Quad pulled{{QPointF(100, 60), QPointF(150, 50), QPointF(190, 130), QPointF(95, 110)}};
+    transform::Warp bent = transform::Warp::over(paint, Quad::of(QRectF(paint)), 0.0, transform::Warp::kDefaultCells);
+    bent.point.back() += QPointF(30, 20);
+    const auto along = [](const Quad& q, double perspective) { return transform::pointLanding(QRect(100, 60, 40, 40), q, perspective); };
+    const struct {
+        const char* name;
+        std::function<EditResult<>(Document&, LayerId)> edit;
+        std::function<QPointF(const QPointF&)> landing;  // none: a move
+    } ways[] = {
+        {"moved", [&](Document& d, LayerId id) { return d.moveLayersExactly({id}, offset); }, {}},
+        {"transformed there", [&](Document& d, LayerId id) { return d.transformLayer(id, there, Interpolation::Bicubic, 0.0); }, {}},
+        {"resized", [&](Document& d, LayerId id) { return d.transformLayer(id, larger, Interpolation::Bicubic, 0.0); }, along(larger, 0.0)},
+        {"deformed", [&](Document& d, LayerId id) { return d.transformLayer(id, pulled, Interpolation::Bicubic, 0.0); },
+         along(pulled, 0.0)},
+        {"in perspective", [&](Document& d, LayerId id) { return d.transformLayer(id, pulled, Interpolation::Bicubic, 0.5); },
+         along(pulled, 0.5)},
+        {"warped", [&](Document& d, LayerId id) { return d.warpLayer(id, bent, Interpolation::Bicubic); },
+         transform::pointLanding(paint, bent)}};
+    for (const auto& way : ways) {
+        SCOPED_TRACE(way.name);
+        Document doc(kCanvas, Qt::white);
+        const LayerId folder = maskedFolder(doc);
+        const QImage before = doc.displayImage().copy();
+        ASSERT_TRUE(way.edit(doc, folder));
+        const QImage after = doc.displayImage().copy();
+        if (!way.landing) {
+            QImage moved(before.size(), before.format());
+            moved.fill(Qt::white);
+            QPainter(&moved).drawImage(offset, before);
+            EXPECT_EQ(mostApart(moved, after), 0);
+            continue;
+        }
+        for (const auto& [side, out] : {std::pair(QPointF(120, 60), QPointF(0, -1)), std::pair(QPointF(140, 80), QPointF(1, 0)),
+                                        std::pair(QPointF(120, 100), QPointF(0, 1)), std::pair(QPointF(100, 80), QPointF(-1, 0))}) {
+            const QPointF at = way.landing(side), past = way.landing(side + out) - at;
+            const QPointF stroke = at + past * (kStroke / 2.0) / std::hypot(past.x(), past.y());
+            EXPECT_EQ(after.pixelColor(stroke.toPoint()), QColor(0x10, 0x20, 0xf0)) << side.x() << "," << side.y();
+        }
     }
 }
 

@@ -111,7 +111,6 @@ TiledImage composeOver(const TiledImage& base, const TiledImage& top) {
 
 SelectionMask carryMask(const SelectionMask& mask, const QRect& box, const std::function<SelectionMask(const SelectionMask&)>& move,
                         const Landing& landing) {
-    const SelectionMask moved = move(mask);
     SelectionMask out = mask;
     // In the box, the mask went with the paint (Lift.h).
     std::vector<TileCoord> left;
@@ -128,13 +127,17 @@ SelectionMask carryMask(const SelectionMask& mask, const QRect& box, const std::
         for (int y = part.top(); y <= part.bottom(); ++y)
             std::fill_n(o->row(y - c.y * SelectionTile::kSize) + (part.left() - c.x * SelectionTile::kSize), part.width(), 0);
     }
+    return layCarried(std::move(out), move(mask), landing);
+}
+
+SelectionMask layCarried(SelectionMask out, const SelectionMask& moved, const Landing& landing) {
     // Where the part lands the mask is the part's, and elsewhere what it was: where the mask held nothing, the part alone.
     std::vector<TileCoord> held;
     for (const auto& [c, t] : out.tiles())
         if (t)
             held.push_back(c);
     const std::unordered_set<TileCoord, TileCoordHash> heldSet(held.begin(), held.end());
-    const SelectionMask landed = landing(mask, held);
+    const SelectionMask landed = landing(out, held);
     for (const TileCoord c : held) {
         const SelectionTile* covered = landed.tile(c.x, c.y);
         if (!covered)

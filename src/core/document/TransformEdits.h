@@ -27,6 +27,9 @@ QPoint patternMove(const QRect& box, const transform::Quad& destination);
 
 // The bounds of the layer's content, or of all the layers' inside a folder.
 QRect contentBox(const LayerNode& node);
+// What a linked mask goes with: contentBox, and in a folder what the styles of the layers inside it draw round their paint too. A
+// layer's own styles are drawn round what its mask shows, so its mask needn't.
+QRect maskedBox(const LayerNode& node);
 // Whether a layer or a folder inside this one, at any depth, is hidden by its own eye.
 bool holdsHidden(const LayerNode& folder);
 // Why Transform refuses a folder, the first of these that holds: it is hidden (LayerHidden), it holds a hidden layer or folder
