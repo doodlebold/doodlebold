@@ -3,6 +3,7 @@
 #include "core/brush/BrushPack.h"
 #include "core/io/PictureFormats.h"
 #include "core/tools/ToolBox.h"
+#include "ui/FileDrop.h"
 #include "ui/PackImportDialog.h"
 #include "ui/Components.h"
 #include "ui/Theme.h"
@@ -345,14 +346,14 @@ bool ResourcesPage::askPackChoices(PackImportDialog& dialog) {
 
 void ResourcesPage::dragEnterEvent(QDragEnterEvent* event) {
     if (m_library && !droppedImages(event->mimeData()).isEmpty())
-        event->acceptProposedAction();
+        acceptFilesAsCopy(event);
 }
 
 void ResourcesPage::dropEvent(QDropEvent* event) {
     const QStringList files = droppedImages(event->mimeData());
     if (files.isEmpty())
         return;
-    event->acceptProposedAction();
+    acceptFilesAsCopy(event);
     addFiles(files);
 }
 

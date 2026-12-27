@@ -1599,6 +1599,24 @@ TEST_F(FileMenuTest, DroppedFilesOpen) {
     EXPECT_FALSE(other.isAccepted());
 }
 
+// Dragged with Shift held, a file is offered to be moved. Told that it was, Windows' Explorer deletes it, though it was only read.
+TEST_F(FileMenuTest, DroppedFilesAreNeverMoved) {
+    ASSERT_TRUE(solid(QSize(24, 16), Qt::blue).save(dir.filePath(QStringLiteral("dropped.png"))));
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(dir.filePath(QStringLiteral("dropped.png")))});
+    const Qt::DropActions offered = Qt::CopyAction | Qt::MoveAction | Qt::LinkAction;
+    QDragEnterEvent enter(QPoint(10, 10), offered, &mime, Qt::LeftButton, Qt::ShiftModifier);
+    enter.setDropAction(Qt::MoveAction);
+    QCoreApplication::sendEvent(window.get(), &enter);
+    EXPECT_TRUE(enter.isAccepted());
+    EXPECT_EQ(enter.dropAction(), Qt::CopyAction);
+    QDropEvent drop(QPointF(10, 10), offered, &mime, Qt::LeftButton, Qt::ShiftModifier);
+    drop.setDropAction(Qt::MoveAction);
+    QCoreApplication::sendEvent(window.get(), &drop);
+    EXPECT_TRUE(drop.isAccepted());
+    EXPECT_EQ(drop.dropAction(), Qt::CopyAction);
+}
+
 TEST_F(FileMenuTest, OpenRecentListsTheLatestFiles) {
     ASSERT_TRUE(solid(QSize(8, 8), Qt::red).save(dir.filePath(QStringLiteral("recent1.png"))));
     window->openFiles({dir.filePath(QStringLiteral("recent1.png"))});

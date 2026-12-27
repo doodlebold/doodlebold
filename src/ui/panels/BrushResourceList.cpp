@@ -1,6 +1,7 @@
 #include "ui/panels/BrushResourceList.h"
 
 #include "core/io/PictureFormats.h"
+#include "ui/FileDrop.h"
 #include "ui/Theme.h"
 
 #include <QApplication>
@@ -260,7 +261,7 @@ QString BrushResourceList::askFile(ResourceKind kind) {
 
 void BrushResourceList::dragEnterEvent(QDragEnterEvent* event) {
     if (m_library && !droppedImage(event->mimeData()).isEmpty())
-        event->acceptProposedAction();
+        acceptFilesAsCopy(event);
     else
         QComboBox::dragEnterEvent(event);
 }
@@ -271,7 +272,7 @@ void BrushResourceList::dropEvent(QDropEvent* event) {
         QComboBox::dropEvent(event);
         return;
     }
-    event->acceptProposedAction();
+    acceptFilesAsCopy(event);
     importFile(m_importKinds.front(), path);  // a form dropped is a tip shape, the plainest kind
 }
 

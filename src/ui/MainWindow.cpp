@@ -23,6 +23,7 @@
 #include "ui/UsageMeters.h"
 #include "ui/ViewSelector.h"
 #include "ui/FileController.h"
+#include "ui/FileDrop.h"
 #include "ui/GlassPopups.h"
 #include "ui/KeysPage.h"
 #include "core/paint/StrokeMemory.h"
@@ -813,7 +814,7 @@ void MainWindow::dragEnterEvent(QDragEnterEvent* e) {
     // (urls() returns a new list each time: begin() and end() must come from one list.)
     const QList<QUrl> urls = e->mimeData()->urls();
     if (std::ranges::any_of(urls, [](const QUrl& u) { return u.isLocalFile(); }))
-        e->acceptProposedAction();
+        acceptFilesAsCopy(e);
 }
 
 void MainWindow::dropEvent(QDropEvent* e) {
@@ -823,7 +824,7 @@ void MainWindow::dropEvent(QDropEvent* e) {
             paths << u.toLocalFile();
     if (paths.isEmpty())
         return;
-    e->acceptProposedAction();
+    acceptFilesAsCopy(e);
     // Opening can show dialogs: do it after the drop has finished, so the file manager is not kept waiting.
     QMetaObject::invokeMethod(this, [this, paths] { openFiles(paths); }, Qt::QueuedConnection);
 }

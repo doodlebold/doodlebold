@@ -14,11 +14,14 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QFile>
 #include <QImage>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMimeData>
 #include <QScreen>
 #include <QScrollBar>
 #include <QSettings>
@@ -28,6 +31,7 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QToolButton>
+#include <QUrl>
 
 #include <gtest/gtest.h>
 
@@ -177,6 +181,29 @@ TEST_F(BrushResourceRowsTest, ImportPicksNewEntryReportsBad) {
     child<BrushResourceList>("brushFormList")->importFile(ResourceKind::Shape, bad);
     EXPECT_TRUE(message.contains(QStringLiteral("broken.png"))) << message.toStdString();
     EXPECT_EQ(tools.settings().form, BrushResourceLibrary::kSimpleCircle) << "unchanged";
+}
+
+// As FileMenuTest.DroppedFilesAreNeverMoved.
+TEST_F(BrushResourceRowsTest, DroppedPictureIsNeverMoved) {
+    QImage picture(32, 32, QImage::Format_Grayscale8);
+    picture.fill(90);
+    const QString file = folder.filePath(QStringLiteral("Grain.png"));
+    ASSERT_TRUE(picture.save(file));
+    auto* textures = child<BrushResourceList>("brushTextureList");
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(file)});
+    const Qt::DropActions offered = Qt::CopyAction | Qt::MoveAction | Qt::LinkAction;
+    QDragEnterEvent enter(QPoint(5, 5), offered, &mime, Qt::LeftButton, Qt::ShiftModifier);
+    enter.setDropAction(Qt::MoveAction);
+    QCoreApplication::sendEvent(textures, &enter);
+    EXPECT_TRUE(enter.isAccepted());
+    EXPECT_EQ(enter.dropAction(), Qt::CopyAction);
+    QDropEvent drop(QPointF(5, 5), offered, &mime, Qt::LeftButton, Qt::ShiftModifier);
+    drop.setDropAction(Qt::MoveAction);
+    QCoreApplication::sendEvent(textures, &drop);
+    EXPECT_TRUE(drop.isAccepted());
+    EXPECT_EQ(drop.dropAction(), Qt::CopyAction);
+    EXPECT_NE(library->texture(QStringLiteral("Grain")), nullptr);
 }
 
 TEST_F(BrushResourceRowsTest, TheScaleRangeIs10To500) {
