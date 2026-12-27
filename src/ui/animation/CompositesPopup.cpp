@@ -248,7 +248,8 @@ void CompositesPopup::hideEvent(QHideEvent* event) {
 }
 
 bool CompositesPopup::eventFilter(QObject* watched, QEvent* event) {
-    if (m_list->letGoUnseen(*event))
+    // With another window in front, the list may not be told when its rows are let go.
+    if (m_list->letGoUnseen(*event) || (watched == m_list && event->type() == QEvent::WindowDeactivate))
         m_list->endDrag();
     auto* w = qobject_cast<QWidget*>(watched);
     if (!w || w->window() != window() || m_menuOpen || w == this)

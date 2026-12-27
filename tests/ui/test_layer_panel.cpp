@@ -3557,6 +3557,44 @@ TEST(LayerPanel, EveryEndPutsTheListBack) {
         }
 }
 
+// Another window comes to the front with the button or the pen still down (Alt+Tab, another program's message): the drag ends there, and
+// the moves and the release that may still come do nothing.
+TEST(LayerPanel, LeavingTheWindowEndsDrag) {
+    for (const bool withPen : {false, true}) {
+        SCOPED_TRACE(withPen ? "pen" : "mouse");
+        ButtonDrag d;
+        Sample& s = d.s;
+        const QWidget* viewport = d.list.view->viewport();
+        QWidget elsewhere;
+        elsewhere.show();
+        d.card->activateWindow();
+        QCoreApplication::processEvents();
+        ASSERT_TRUE(d.card->isActiveWindow());
+        d.choose({s.bottom, s.top});
+        const Ids order = s.children(kNoLayer);
+        d.hold(s.top, d.list.onRow(s.inner1), withPen);
+        ASSERT_EQ(viewport->cursor().shape(), Qt::BitmapCursor);
+
+        elsewhere.activateWindow();
+        QCoreApplication::processEvents();
+        ASSERT_FALSE(d.card->isActiveWindow());
+        EXPECT_EQ(viewport->cursor().shape(), Qt::ArrowCursor);
+        EXPECT_EQ(d.button("deleteButton")->property("drop").toString(), QString());
+        d.moveOn(d.list.onRow(s.inner1), d.list.onRow(s.folder), withPen);
+        EXPECT_EQ(viewport->cursor().shape(), Qt::ArrowCursor) << "moved on, still pressed";
+        d.release(d.list.onRow(s.folder), withPen);
+        EXPECT_EQ(s.children(kNoLayer), order);
+        EXPECT_EQ(s.steps(), 0);
+
+        d.card->activateWindow();
+        QCoreApplication::processEvents();
+        d.hold(s.top, d.on("newLayerButton"), withPen);
+        EXPECT_EQ(viewport->cursor().shape(), Qt::BitmapCursor) << "the next drag";
+        d.release(d.on("newLayerButton"), withPen);
+        EXPECT_EQ(s.steps(), 1);
+    }
+}
+
 // The cursor of a drag: an arrow with a file, its hot spot the arrow's point, drawn for the screen's own scale. The same for one layer
 // and several, over the list and over the buttons.
 TEST(LayerPanel, DragCursorIsAnArrowAndFile) {

@@ -1510,8 +1510,9 @@ bool LayerPanel::eventFilter(QObject* watched, QEvent* event) {
             m_view->cancelMove();
         return true;
     }
-    // Greyed or hidden, the list isn't told when its rows are let go.
-    const bool listGone = watched == m_view && (event->type() == QEvent::Hide || event->type() == QEvent::EnabledChange);
+    // Greyed, hidden or with another window in front, the list may not be told when its rows are let go.
+    const bool listGone = watched == m_view && (event->type() == QEvent::Hide || event->type() == QEvent::EnabledChange ||
+                                                event->type() == QEvent::WindowDeactivate);
     if (m_view->moving() && (listGone || m_view->letGoUnseen(*event)))
         m_view->cancelMove();
     switch (event->type()) {
