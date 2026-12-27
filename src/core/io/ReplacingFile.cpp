@@ -39,6 +39,17 @@ constexpr qint64 kSecondsPerMinute = 60;
 // half a second in all, about what an indexer or a scanner holds a new file for, and short beside a save.
 constexpr int kRenameAttempts = 10;
 constexpr DWORD kRenameRetryMs = 50;
+
+// An absolute path as Windows' own calls take it at any length. Without the prefix they refuse one past 260 characters, which QFile
+// opens (it adds the same), and the temporary file's longer name passes that before the file's own does.
+std::wstring systemPath(const QString& path) {
+    const QString native = QDir::toNativeSeparators(path);
+    if (native.startsWith(QStringLiteral(R"(\\?\)")))
+        return native.toStdWString();
+    if (native.startsWith(QStringLiteral(R"(\\)")))  // a network share, \\server\share
+        return (QStringLiteral(R"(\\?\UNC)") + native.mid(1)).toStdWString();
+    return (QStringLiteral(R"(\\?\)") + native).toStdWString();
+}
 #endif
 
 // The file a save to `path` replaces: a symbolic link's final target (the link stays a link), else the path itself.
@@ -108,7 +119,7 @@ bool ReplacingFile::syncToDisk(QString* why) {
     m_file.close();
     // Synced through a handle of its own: QFile's isn't one the system's sync call takes on every platform.
 #ifdef Q_OS_WIN
-    const std::wstring name = QDir::toNativeSeparators(m_temporary).toStdWString();
+    const std::wstring name = systemPath(m_temporary);
     const HANDLE handle = ::CreateFileW(name.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                                         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     const bool synced = handle != INVALID_HANDLE_VALUE && ::FlushFileBuffers(handle);
@@ -128,8 +139,8 @@ bool ReplacingFile::syncToDisk(QString* why) {
 bool ReplacingFile::replace(QString* why) {
     m_file.close();  // Windows renames no file that is open
 #ifdef Q_OS_WIN
-    const std::wstring from = QDir::toNativeSeparators(m_temporary).toStdWString();
-    const std::wstring to = QDir::toNativeSeparators(m_target).toStdWString();
+    const std::wstring from = systemPath(m_temporary);
+    const std::wstring to = systemPath(m_target);
     // A file just written is often opened for a moment by the indexer or a virus scanner, which refuses the rename while it
     // reads; tried again a few times before the save is called failed (the old file whole all along).
     bool moved = false;

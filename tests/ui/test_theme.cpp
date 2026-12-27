@@ -417,3 +417,31 @@ TEST(DoodleboldStyle, TheActiveCanvasHasNoColouredOutline) {
     EXPECT_EQ(img.pixelColor(150, test::px(20)), Theme::color(Token::Surface)) << "the header is the top of a card";
     EXPECT_EQ(img.pixelColor(m + 1, m + 1).alpha(), 0) << "its corner is rounded";
 }
+
+// Qt's own tick in a menu is drawn without smoothing, which showed as steps at this size.
+TEST(DoodleboldStyle, MenuTickHasSmoothEdges) {
+    test::applyTheme();
+    DoodleboldStyle style(QStyleFactory::create(QStringLiteral("Fusion")));
+    QStyleOptionMenuItem item;
+    item.rect = QRect(0, 0, DoodleboldStyle::kIndicatorSize, DoodleboldStyle::kIndicatorSize);
+    item.state = QStyle::State_Enabled | QStyle::State_On;
+    item.palette.setColor(QPalette::Text, Qt::red);
+    QImage img(item.rect.size(), QImage::Format_ARGB32);
+    img.fill(Qt::transparent);
+    {
+        QPainter p(&img);
+        style.drawPrimitive(QStyle::PE_IndicatorMenuCheckMark, &item, &p, nullptr);
+    }
+    int drawn = 0, soft = 0;
+    for (int y = 0; y < img.height(); ++y)
+        for (int x = 0; x < img.width(); ++x) {
+            const QColor c = img.pixelColor(x, y);
+            if (c.alpha() == 0)
+                continue;
+            ++drawn;
+            soft += c.alpha() < 255 ? 1 : 0;
+            EXPECT_EQ(c.rgb(), QColor(Qt::red).rgb()) << "the item's own text colour, at " << x << "," << y;
+        }
+    EXPECT_GT(drawn, 0);
+    EXPECT_GT(soft, 0) << "every pixel of it is full or empty";
+}

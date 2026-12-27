@@ -240,6 +240,7 @@ add_library(doodlebold_ui STATIC
   ui/WindowFit.cpp ui/WindowFit.h
   ui/UiSize.cpp ui/UiSize.h
   ui/Components.cpp ui/Components.h
+  ui/FileDrop.h
   ui/RowDrag.cpp ui/RowDrag.h
   ui/ButtonTips.cpp ui/ButtonTips.h
   ui/PointingTip.cpp ui/PointingTip.h

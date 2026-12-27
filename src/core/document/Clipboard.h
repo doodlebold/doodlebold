@@ -51,12 +51,13 @@ TiledImage toPixels(const ClipboardImage& clip, const QSize& canvas);
 enum class SystemPicture {
     // X11 and Wayland: there Qt makes it from another program's bytes under any image/ type, decoded by their content among every
     // installed picture reader (shown on Qt 6.11.3: an SVG offered as image/png came back drawn), which the allow-list keeps out.
+    // Windows too, while a program offers bytes under Qt's own name for a picture, which Qt decodes in the same way.
     Never,
     // Windows and macOS: the system's own picture (a Windows bitmap), taken only when no image/ type is offered at all, as Qt would
     // otherwise make it from those bytes in the same way. Also offscreen, where the clipboard is the program's own.
     WhenNoPictureBytes,
 };
-// Which of them the platform the program runs on takes.
+// Which of them the platform the program runs on takes, with what is on its clipboard now.
 SystemPicture systemPictureHere();
 
 // Another program's picture on the clipboard: the first allowed format (io::kAllowedPictureFormats) whose MIME type it offers and whose

@@ -273,6 +273,24 @@ TEST_F(ResourcesPageTest, DroppedImagesAreAdded) {
     EXPECT_EQ(library->ofKind(ResourceKind::PaperTexture).size(), builtIn + 1) << "the picture, not the text file";
 }
 
+// As FileMenuTest.DroppedFilesAreNeverMoved.
+TEST_F(ResourcesPageTest, DroppedImagesAreNeverMoved) {
+    page->showKind(ResourceKind::PaperTexture);
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(picture(QStringLiteral("Rough Sheet"), 90))});
+    const Qt::DropActions offered = Qt::CopyAction | Qt::MoveAction | Qt::LinkAction;
+    QDragEnterEvent enter(QPoint(10, 10), offered, &mime, Qt::LeftButton, Qt::ShiftModifier);
+    enter.setDropAction(Qt::MoveAction);
+    QCoreApplication::sendEvent(page.get(), &enter);
+    EXPECT_TRUE(enter.isAccepted());
+    EXPECT_EQ(enter.dropAction(), Qt::CopyAction);
+    QDropEvent drop(QPointF(10, 10), offered, &mime, Qt::LeftButton, Qt::ShiftModifier);
+    drop.setDropAction(Qt::MoveAction);
+    QCoreApplication::sendEvent(page.get(), &drop);
+    EXPECT_TRUE(drop.isAccepted());
+    EXPECT_EQ(drop.dropAction(), Qt::CopyAction);
+}
+
 TEST_F(ResourcesPageTest, OpenFolderOpensThatKindsFolder) {
     page->showKind(ResourceKind::Bristle);
     button("resourceFolderButton")->click();

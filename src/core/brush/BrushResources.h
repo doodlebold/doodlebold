@@ -44,6 +44,10 @@ inline bool isForTools(ResourceKind kind) {
 inline bool sameList(ResourceKind a, ResourceKind b) {
     return a == b || (isForm(a) && isForm(b));
 }
+// Whether two names are one file's: Windows and macOS don't tell "Blots" from "blots", and a picture is kept in a file of its name.
+inline bool sameFileName(const QString& a, const QString& b) {
+    return a.compare(b, Qt::CaseInsensitive) == 0;
+}
 
 // A brush shape's settings, from a file beside its picture with the same name and ".ini", in the reference's layout: a
 // [Parameters] section of `Key = value` lines, `;` starting a comment. A key the file leaves out keeps the reference's own default,

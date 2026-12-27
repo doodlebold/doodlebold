@@ -91,8 +91,10 @@ public:
 
 protected:
     bool event(QEvent* event) override {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
         if (event->type() == QEvent::DevicePixelRatioChange)
             draw();
+#endif
         return QWidget::event(event);
     }
     void paintEvent(QPaintEvent*) override {
@@ -191,7 +193,7 @@ bool LayerStylesDialog::isPreviewOn() const {
     return m_preview->isChecked();
 }
 
-// A row's tick turns its style on and off; pressing its name shows its settings and turns it on; the arrow keys only show them.
+// A row's tick turns its style on and off; its name, and the arrow keys, only show its settings.
 void LayerStylesDialog::makeList() {
     m_list = new QListWidget;
     m_list->setObjectName(QStringLiteral("stylesList"));
@@ -207,16 +209,10 @@ void LayerStylesDialog::makeList() {
         row->setSizeHint(QSize(0, Theme::comfortable::kControlMd));
     }
     connect(m_list, &QListWidget::currentRowChanged, this, [this](int row) { m_pages->setCurrentIndex(row); });
-    connect(m_list, &QListWidget::itemPressed, this, [this] { m_tickPressed = false; });
     connect(m_list, &QListWidget::itemChanged, this, &LayerStylesDialog::onItemChanged);
-    connect(m_list, &QListWidget::itemClicked, this, [this](QListWidgetItem* row) {
-        if (!m_tickPressed)
-            row->setCheckState(Qt::Checked);
-    });
 }
 
 void LayerStylesDialog::onItemChanged(QListWidgetItem* item) {
-    m_tickPressed = true;
     const auto style = static_cast<Style>(m_list->row(item));
     m_list->setCurrentRow(style);
     bool& on = isOn(style);

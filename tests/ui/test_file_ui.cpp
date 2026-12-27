@@ -1228,6 +1228,21 @@ TEST_F(FileUiTest, PictureOptionsAskedOnce) {
     EXPECT_EQ(d->filePath(), path("shot.jpg"));
 }
 
+#ifdef Q_OS_WIN
+// Windows takes a path in any letter case for the same file: opened twice, the two tabs would save over each other.
+TEST_F(FileUiTest, OtherLetterCaseIsTheSameFile) {
+    const Document saved(QSize(8, 8), Qt::white);
+    ASSERT_TRUE(
+        io::saveFile(saved.content(), path("picture.doodle"), *FormatRegistry::instance().byId(QStringLiteral("doodle"))).ok());
+    ASSERT_TRUE(files->openFile(path("picture.doodle")));
+    ASSERT_TRUE(files->openFile(path("PICTURE.doodle")));
+    EXPECT_EQ(tabs.count(), 1);
+    ASSERT_TRUE(tabs.requestCloseTab(0));
+    ASSERT_TRUE(files->openFile(path("PICTURE.doodle")));
+    EXPECT_EQ(files->recentFiles().filter(QStringLiteral("picture.doodle"), Qt::CaseInsensitive).size(), 1);
+}
+#endif
+
 TEST_F(FileUiTest, OpenedPictureIsUnsaved) {
     const QImage img = solid(QSize(40, 30), QColor(30, 60, 90));
     ASSERT_TRUE(img.save(path("photo.png")));
@@ -1582,6 +1597,24 @@ TEST_F(FileMenuTest, DroppedFilesOpen) {
     other.setAccepted(false);
     QCoreApplication::sendEvent(window.get(), &other);
     EXPECT_FALSE(other.isAccepted());
+}
+
+// Dragged with Shift held, a file is offered to be moved. Told that it was, Windows' Explorer deletes it, though it was only read.
+TEST_F(FileMenuTest, DroppedFilesAreNeverMoved) {
+    ASSERT_TRUE(solid(QSize(24, 16), Qt::blue).save(dir.filePath(QStringLiteral("dropped.png"))));
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(dir.filePath(QStringLiteral("dropped.png")))});
+    const Qt::DropActions offered = Qt::CopyAction | Qt::MoveAction | Qt::LinkAction;
+    QDragEnterEvent enter(QPoint(10, 10), offered, &mime, Qt::LeftButton, Qt::ShiftModifier);
+    enter.setDropAction(Qt::MoveAction);
+    QCoreApplication::sendEvent(window.get(), &enter);
+    EXPECT_TRUE(enter.isAccepted());
+    EXPECT_EQ(enter.dropAction(), Qt::CopyAction);
+    QDropEvent drop(QPointF(10, 10), offered, &mime, Qt::LeftButton, Qt::ShiftModifier);
+    drop.setDropAction(Qt::MoveAction);
+    QCoreApplication::sendEvent(window.get(), &drop);
+    EXPECT_TRUE(drop.isAccepted());
+    EXPECT_EQ(drop.dropAction(), Qt::CopyAction);
 }
 
 TEST_F(FileMenuTest, OpenRecentListsTheLatestFiles) {

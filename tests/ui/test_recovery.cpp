@@ -19,7 +19,9 @@
 #include "ui/RecoveryDialog.h"
 #include "ui/Toast.h"
 
+#include <QApplication>
 #include <QCheckBox>
+#include <QDialog>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -29,12 +31,14 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QListWidget>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QSettings>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QTimer>
 
 #include <gtest/gtest.h>
 
@@ -343,6 +347,42 @@ TEST_F(RecoveryTest, BadFolderKeepsCopies) {
     recovery()->saveCopies();
     recovery()->waitForWrites();
     EXPECT_EQ(copies().size(), std::min<std::size_t>(2u, std::size_t(v.recoveryCopiesKept))) << "copies are still made";
+}
+
+// Windows shutting down closed the program with its canvases unsaved, before it had asked and with no copy of them.
+TEST_F(RecoveryTest, SessionEndAsksAboutUnsaved) {
+    openWindow();
+    ASSERT_TRUE(newCanvas()->addLayer());
+    ASSERT_TRUE(copies().empty());
+    std::size_t copiesWhenAsked = 0;
+    const auto answer = [&](QMessageBox::StandardButton button) {
+        QTimer::singleShot(0, window.get(), [this, button, &copiesWhenAsked] {
+            auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(box);
+            copiesWhenAsked = copies().size();
+            box->button(button)->click();
+        });
+        return window->readyForSessionEnd(true);
+    };
+    EXPECT_FALSE(answer(QMessageBox::Cancel)) << "the session goes on";
+    EXPECT_EQ(copiesWhenAsked, 1u) << "a copy is there before the question, which may go unanswered";
+    EXPECT_EQ(window->tabs()->count(), 1);
+    EXPECT_TRUE(answer(QMessageBox::Discard));
+    EXPECT_EQ(window->tabs()->count(), 0);
+}
+
+TEST_F(RecoveryTest, SessionEndLeavesOpenDialogs) {
+    openWindow();
+    Document* doc = newCanvas();
+    QDialog dialog(window.get());
+    dialog.setModal(true);
+    dialog.show();
+    ASSERT_EQ(QApplication::activeModalWidget(), &dialog);
+    EXPECT_TRUE(window->readyForSessionEnd(true)) << "nothing to lose";
+    ASSERT_TRUE(doc->addLayer());
+    EXPECT_FALSE(window->readyForSessionEnd(true));
+    EXPECT_EQ(window->tabs()->count(), 1) << "no canvas closes under a dialog";
+    EXPECT_EQ(copies().size(), 1u);
 }
 
 TEST_F(RecoveryTest, TurningCopiesOffEndsTheRun) {

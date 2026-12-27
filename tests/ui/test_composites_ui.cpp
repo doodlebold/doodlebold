@@ -2768,7 +2768,7 @@ TEST_F(LayersOnABlockTest, EachCanvasHasItsOwnRows) {
     EXPECT_EQ(layers()->selectedLayers(), std::vector<LayerId>({top}));
 }
 
-// "Multiple frames selected" is for several selected frames alone, a block among them or not.
+// "Multiple frames selected" is for several selected frames alone, a block among them or not, and stands in place of a block's note.
 TEST_F(LayersOnABlockTest, SeveralFramesKeepTheirNote) {
     auto* note = part<QLabel>("multipleFramesNote");
     const auto choose = [&](int first, int last) {
@@ -2777,24 +2777,25 @@ TEST_F(LayersOnABlockTest, SeveralFramesKeepTheirNote) {
             click(strip(), strip()->cellRect(0, last).center(), Qt::ShiftModifier);
         settle();
     };
-    const auto rowsShown = [&] { return tree()->isVisible() && emptyText()->isHidden(); };
     choose(kBlock, kBlock);
     EXPECT_TRUE(greyed());
     EXPECT_TRUE(note->isHidden());
-    EXPECT_FALSE(rowsShown());
+    EXPECT_TRUE(emptyText()->isVisible());
     choose(0, kBlock);
     ASSERT_TRUE(doc->animation().track()->onBlock());
     EXPECT_TRUE(greyed());
-    EXPECT_FALSE(note->isHidden());
-    EXPECT_TRUE(rowsShown()) << "as ever with several, though the playhead is on the block";
+    EXPECT_TRUE(note->isVisible());
+    EXPECT_TRUE(emptyText()->isHidden()) << "though the playhead is on the block";
+    EXPECT_FALSE(tree()->isVisible());
     EXPECT_TRUE(save("layers_several_frames"));
     choose(kBlock, kBlock);
     EXPECT_TRUE(greyed()) << "still on the block";
     EXPECT_TRUE(note->isHidden());
-    EXPECT_FALSE(rowsShown());
+    EXPECT_TRUE(emptyText()->isVisible());
     choose(kLast, kLast);
     EXPECT_FALSE(greyed());
     EXPECT_TRUE(note->isHidden());
+    EXPECT_TRUE(tree()->isVisible());
 }
 
 // Every way onto a block and off it.

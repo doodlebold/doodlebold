@@ -141,6 +141,19 @@ TEST(BrushPack, FolderPackInstalls) {
     EXPECT_NE(library.form(QStringLiteral("one 2")), nullptr) << "a second install keeps the first";
 }
 
+// Two folders' pictures whose names differ only in case would be one file on Windows and macOS: both are kept.
+TEST(BrushPack, NamesDifferByMoreThanCase) {
+    QTemporaryDir dir;
+    const QString root = dir.filePath(QStringLiteral("Test Pack"));
+    writeFolder(root);
+    ASSERT_TRUE(QFile::rename(root + QStringLiteral("/scatter/dots.png"), root + QStringLiteral("/scatter/ONE.png")));
+    const BrushPack pack = readBrushPack(root);
+    BrushResourceLibrary library(dir.filePath(QStringLiteral("brushes")), BrushResourceLibrary::BuiltIns::Left);
+    const PackInstall installed = installBrushPack(library, pack, std::vector<PackUse>(pack.folders.size(), PackUse::BlotMap));
+    EXPECT_EQ(installed.added, 7);
+    EXPECT_EQ(library.ofKind(ResourceKind::BlotMap).size(), 7u);
+}
+
 TEST(BrushPack, AZipPackIsReadAsTheFolderIs) {
     QTemporaryDir dir;
     const QString file = dir.filePath(QStringLiteral("Test Pack.zip"));

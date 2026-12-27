@@ -890,6 +890,10 @@ private:
         for (const QModelIndex& row : rows)
             m_move->ids.emplace_back(row.data(LayerTreeModel::LayerIdRole).toUInt());
         m_move->byPen = byPen;
+        // The pen's first moves, short of the drag distance, went on as mouse moves and put Qt's view in its own drag state, which
+        // nothing of Qt's ends once the move is the list's: it would draw its drop indicator, from an empty place, as a dot at the
+        // list's corner. The mouse's drag leaves that state as this returns.
+        setState(NoState);
         layerDelegate()->setRowsDragged(true);
         // The list keeps the pointer until it is let go, so its cursor shows over the buttons too.
         viewport()->setCursor(row_drag::cursor(viewport()->devicePixelRatioF()));
@@ -1196,18 +1200,18 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
     const int pad = Theme::metric(Theme::Metric::Padding);
     layout->setContentsMargins(pad, pad, pad, pad);
     layout->setSpacing(pad);
-    m_framesNote = components::mutedLabel(tr("Multiple frames selected"), this);
-    m_framesNote->setObjectName(QStringLiteral("multipleFramesNote"));
-    m_framesNote->hide();
-    layout->addWidget(m_framesNote);
     layout->addWidget(m_controls);
     layout->addWidget(m_buttons);
     m_listArea = new QStackedLayout;
     layout->addLayout(m_listArea, 1);
+    m_framesNote = components::mutedLabel(tr("Multiple frames selected"), this);
+    m_framesNote->setObjectName(QStringLiteral("multipleFramesNote"));
+    m_framesNote->setAlignment(Qt::AlignCenter);
     m_compositeNote = components::mutedLabel(tr("Composite selected"), this);
     m_compositeNote->setObjectName(QStringLiteral("compositeSelectedNote"));
     m_compositeNote->setAlignment(Qt::AlignCenter);
     m_listArea->addWidget(m_view);
+    m_listArea->addWidget(m_framesNote);
     m_listArea->addWidget(m_compositeNote);
 
     // Controls → document. Syncing from the document blocks these signals, so it never creates an undo step.
@@ -1373,7 +1377,6 @@ void LayerPanel::setFramesSelected(bool several) {
     if (several == m_framesSelected)
         return;
     m_framesSelected = several;
-    m_framesNote->setVisible(several);
     syncGreyed();
 }
 
@@ -1415,7 +1418,10 @@ void LayerPanel::syncGreyed() {
             m_view->clearFocus();
     }
     syncControls();
-    m_listArea->setCurrentWidget(m_onBlock && !m_framesSelected ? static_cast<QWidget*>(m_compositeNote) : m_view);
+    if (greyed())
+        m_listArea->setCurrentWidget(m_framesSelected ? m_framesNote : m_compositeNote);
+    else
+        m_listArea->setCurrentWidget(m_view);
 }
 
 void LayerPanel::setDocument(Document* doc) {

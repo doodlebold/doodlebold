@@ -227,7 +227,8 @@ void centreCross(QPainter& painter, const QPointF& c) {
     lined(painter, QLineF(c - QPointF(0, kCrossHalf), c + QPointF(0, kCrossHalf)), light);
 }
 
-// Lines dividing the box into kWarpParts each way, carried as the picture is, so they bunch where it recedes.
+// Lines dividing the box into kWarpParts each way, and its diagonal from the top left, carried as the picture is, so they bunch where it
+// recedes.
 void warpLines(QPainter& painter, const TransformSession& s, const QTransform& docToWidget) {
     const QRectF box(s.sourceBounds());
     const auto land = transform::pointLanding(s.sourceBounds(), s.quad(), s.perspective());
@@ -241,6 +242,10 @@ void warpLines(QPainter& painter, const TransformSession& s, const QTransform& d
     outline.addPolygon(docToWidget.map(QPolygonF({q.corner[0], q.corner[1], q.corner[2], q.corner[3]})));
     painter.save();
     painter.setClipPath(outline, Qt::IntersectClip);
+    QPolygonF diagonal;
+    for (int i = 0; i <= kWarpSamples; ++i)
+        diagonal << docToWidget.map(land(box.topLeft() + QPointF(box.width(), box.height()) * (double(i) / kWarpSamples)));
+    painter.drawPolyline(diagonal);
     for (int part = 1; part < kWarpParts; ++part) {
         const double t = double(part) / kWarpParts;
         QPolygonF across, down;

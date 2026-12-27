@@ -128,9 +128,11 @@ inline QImage reducedLayersOf(Document& doc, int level) {
 // From the canvas widget's pixels to the document's.
 inline QTransform widgetToDocument(const CanvasView& canvas) {
     const QRectF widget(canvas.rect());
+    QPolygonF seen = canvas.visibleDocumentArea();
+    seen.resize(4);  // without the first corner again at its end: Qt 6.5 maps no quad of five points
     QTransform out;
-    QTransform::quadToQuad(QPolygonF({widget.topLeft(), widget.topRight(), widget.bottomRight(), widget.bottomLeft()}),
-                           canvas.visibleDocumentArea(), out);
+    EXPECT_TRUE(QTransform::quadToQuad(QPolygonF({widget.topLeft(), widget.topRight(), widget.bottomRight(), widget.bottomLeft()}), seen,
+                                       out));
     return out;
 }
 

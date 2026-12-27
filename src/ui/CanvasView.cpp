@@ -605,7 +605,7 @@ bool CanvasView::drawsMipmaps() const {
 }
 
 bool CanvasView::canFloat(const TransformSession& session) const {
-    const QRect box = session.sourceBounds();
+    const QRect box = session.styledBounds();
     return m_floating.isReady() && box.width() <= m_largestTexture && box.height() <= m_largestTexture;
 }
 

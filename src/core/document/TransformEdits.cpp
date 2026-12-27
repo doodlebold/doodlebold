@@ -71,7 +71,45 @@ struct Shape {
     std::function<SelectionMask(const SelectionMask&)> mask;
     std::function<SelectionMask(const SelectionMask&)> carried;
     transform::Landing landing;
+    // The same carried on past the box to a larger one, for a folder's mask over what the styles inside it draw (carryFolderMask). None
+    // for the turns, which no folder takes.
+    std::function<Shape(const QRect& larger)> past;
 };
+
+// The parallelogram `larger` lands on where the box lands on q, carried on evenly.
+transform::Quad pastBox(const QRect& box, const transform::Quad& q, const QRect& larger) {
+    const QPointF alongU = (q.corner[1] - q.corner[0]) / box.width(), alongV = (q.corner[3] - q.corner[0]) / box.height();
+    transform::Quad out = transform::Quad::of(QRectF(larger));
+    for (QPointF& p : out.corner)
+        p = q.corner[0] + (p.x() - box.x()) * alongU + (p.y() - box.y()) * alongV;
+    return out;
+}
+
+// Within this of a parallelogram, px, a quad is one: rounding alone parts its two diagonals' middles by far less.
+constexpr double kEvenWithin = 1e-6;
+
+bool isParallelogram(const transform::Quad& q) {
+    return QLineF(q.corner[0] + q.corner[2], q.corner[1] + q.corner[3]).length() < kEvenWithin;
+}
+
+// The warp carried straight on past the box's edges, as a grid over `larger`, as fine as a grid gets.
+transform::Warp pastBox(const QRect& box, const transform::Warp& warp, const QRect& larger) {
+    const transform::WarpSurface surface(warp);
+    transform::Warp out;
+    out.cells = transform::Warp::kMostCells;
+    for (int j = 0; j <= out.cells; ++j)
+        for (int i = 0; i <= out.cells; ++i) {
+            const double u = (larger.x() + double(larger.width()) * i / out.cells - box.x()) / box.width();
+            const double v = (larger.y() + double(larger.height()) * j / out.cells - box.y()) / box.height();
+            const double edgeU = std::clamp(u, 0.0, 1.0), edgeV = std::clamp(v, 0.0, 1.0);
+            QPointF place, alongU, alongV;
+            surface.at(edgeU, edgeV, place, alongU, alongV);
+            out.point.push_back(place + (u - edgeU) * alongU + (v - edgeV) * alongV);
+        }
+    return out;
+}
+
+Shape shapeOf(const QRect& box, const transform::Warp& warp, transform::Interpolation interpolation);
 
 Shape shapeOf(const QRect& box, const transform::Quad& destination, transform::Interpolation interpolation, double perspective) {
     return {[=](const TiledImage& p) { return transform::resample(p, box, destination, interpolation, perspective); },
@@ -79,6 +117,13 @@ Shape shapeOf(const QRect& box, const transform::Quad& destination, transform::I
             [=](const SelectionMask& m) { return transform::resampleCarried(m, box, destination, interpolation, perspective); },
             [=](const SelectionMask& like, const std::vector<TileCoord>& tiles) {
                 return transform::landingOf(like, box, destination, interpolation, perspective, tiles);
+            },
+            [=](const QRect& larger) {
+                if (isParallelogram(destination))
+                    return shapeOf(larger, pastBox(box, destination, larger), interpolation, perspective);
+                // Any other quad carried on as itself soon folds, or reaches perspective's horizon; as a warp it goes straight on.
+                const transform::Warp as = transform::Warp::over(box, destination, perspective, transform::Warp::kMostCells);
+                return shapeOf(larger, pastBox(box, as, larger), interpolation);
             }};
 }
 
@@ -88,7 +133,8 @@ Shape shapeOf(const QRect& box, const transform::Warp& warp, transform::Interpol
             [=](const SelectionMask& m) { return transform::resampleCarried(m, box, warp, interpolation); },
             [=](const SelectionMask& like, const std::vector<TileCoord>& tiles) {
                 return transform::landingOf(like, box, warp, interpolation, tiles);
-            }};
+            },
+            [=](const QRect& larger) { return shapeOf(larger, pastBox(box, warp, larger), interpolation); }};
 }
 
 Shape shapeOf(const QRect& box, transform::Turn turn, const QPoint& offset) {
@@ -96,17 +142,28 @@ Shape shapeOf(const QRect& box, transform::Turn turn, const QPoint& offset) {
     return {[=](const TiledImage& p) { return transform::moveExactly(p, box, turn, offset); }, moveMask, moveMask,
             [=](const SelectionMask& like, const std::vector<TileCoord>& tiles) {
                 return transform::landingOf(like, box, turn, offset, tiles);
-            }};
+            },
+            {}};
+}
+
+// A folder's mask carried with the paint in the box, and round it with what the styles inside the folder draw as far as `larger`. In the
+// box it is as without them, to the last bit.
+SelectionMask carryFolderMask(const SelectionMask& mask, const QRect& box, const Shape& shape, const QRect& larger) {
+    if (larger == box || !shape.past)
+        return transform::carryMask(mask, box, shape.carried, shape.landing);
+    const Shape past = shape.past(larger);
+    return transform::layCarried(transform::carryMask(mask, larger, past.carried, past.landing), shape.carried(mask), shape.landing);
 }
 
 // The whole layer carried, or every layer inside a folder, each with its linked mask, a folder's too.
 void carryWhole(LayerNode& n, const QRect& box, const Shape& shape) {
+    const QRect masked = box | maskedBox(n);  // before what is inside it moves
     for (LayerNode& child : n.children)
         carryWhole(child, box, shape);
     if (!n.isFolder())
         n.pixels = shape.pixels(n.pixels);
     if (n.mask && n.props.maskLinked)
-        n.mask = transform::carryMask(*n.mask, box, shape.carried, shape.landing);
+        n.mask = carryFolderMask(*n.mask, box, shape, masked);
 }
 
 // A mask that is the target moves alone, as a layer's pixels do: where it moves from is hidden, as a layer is left transparent.
@@ -169,6 +226,16 @@ QRect contentBox(const LayerNode& node) {
     QRect box;
     for (const LayerNode& child : node.children)
         box |= contentBox(child);
+    return box;
+}
+
+QRect maskedBox(const LayerNode& node) {
+    if (!node.isFolder())
+        return contentBox(node);
+    QRect box;
+    for (const LayerNode& child : node.children)
+        if (const QRect inside = maskedBox(child); !inside.isEmpty())
+            box |= child.props.styles.shows() ? inside.marginsAdded(child.props.styles->reach()) : inside;
     return box;
 }
 
@@ -317,7 +384,7 @@ EditResult<> moveLayersExactly(DocumentState& s, const std::vector<LayerId>& sel
         return Failure::failure(ids.error());
     std::vector<QRect> boxes;  // before any of them moves: a folder's is worked out from the layers inside it
     for (const LayerId id : ids.value())
-        boxes.push_back(contentBox(*s.layers.find(id)));
+        boxes.push_back(maskedBox(*s.layers.find(id)));
     bool moved = false;
     for (std::size_t i = 0; i < boxes.size(); ++i) {
         const LayerId id = ids.value()[i];

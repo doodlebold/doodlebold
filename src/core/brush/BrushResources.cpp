@@ -275,10 +275,15 @@ const BrushResource* BrushResourceLibrary::find(ResourceKind kind, const QString
 }
 
 const BrushResource* BrushResourceLibrary::findUser(ResourceKind kind, const QString& name) const {
-    for (const auto& r : m_user)
-        if (sameList(r->kind, kind) && r->name == name)
+    const BrushResource* found = nullptr;
+    for (const auto& r : m_user) {
+        if (!sameList(r->kind, kind) || !sameFileName(r->name, name))
+            continue;
+        if (r->name == name)  // the name itself first: Linux may hold it in other letters too
             return r.get();
-    return nullptr;
+        found = r.get();
+    }
+    return found;
 }
 
 std::vector<const BrushResource*> BrushResourceLibrary::sorted(bool (*wanted)(ResourceKind)) const {
@@ -328,7 +333,7 @@ const BrushResource* BrushResourceLibrary::paperTexture(const QString& name) con
 }
 
 QString BrushResourceLibrary::uniqueName(ResourceKind kind, const QString& base) const {
-    const auto taken = [&](const QString& name) { return isReserved(name) || lookup(kind, name) != nullptr; };
+    const auto taken = [&](const QString& name) { return isReserved(name) || lookup(kind, name) || findUser(kind, name); };
     if (!taken(base))
         return base;
     for (int i = 2;; ++i)
@@ -344,7 +349,8 @@ Result<QString, ResourceError> BrushResourceLibrary::importImage(ResourceKind ki
     const bool replace = sameName == SameName::Replace && !isReserved(base);
     const BrushResource* old = replace ? findUser(kind, base) : nullptr;
     const QString replacedFile = old ? old->file : QString();
-    const QString name = replace ? base : uniqueName(kind, base);
+    // The old name as it was written, which the tools that use the picture hold.
+    const QString name = old ? old->name : replace ? base : uniqueName(kind, base);
     // A brush shape's settings file comes with it.
     const QString settingsFile = QFileInfo(path).dir().filePath(QFileInfo(path).completeBaseName() + QStringLiteral(".ini"));
     if (kind == ResourceKind::Shape && QFile::exists(settingsFile)) {
@@ -352,6 +358,8 @@ Result<QString, ResourceError> BrushResourceLibrary::importImage(ResourceKind ki
         QFile::remove(to);
         if (!QDir().mkpath(kindFolder(kind)) || !QFile::copy(settingsFile, to))
             return Result<QString, ResourceError>::failure(ResourceError::WriteFailed);
+        // A copy takes the read-only mark along, and Windows deletes no file that has it.
+        QFile::setPermissions(to, QFile::permissions(to) | QFile::WriteOwner | QFile::WriteUser);
     }
     if (!add({{kind, name, asKept(kind, image)}}).ok())
         return Result<QString, ResourceError>::failure(ResourceError::WriteFailed);
@@ -394,7 +402,9 @@ Result<QString, ResourceError> BrushResourceLibrary::rename(ResourceKind kind, c
     const QString to = safeName(newName);
     if (to == name)
         return to;
-    if (isReserved(to) || findUser(kind, to))
+    const bool taken =
+        std::ranges::any_of(m_user, [&](const auto& u) { return u.get() != r && sameList(u->kind, kind) && sameFileName(u->name, to); });
+    if (isReserved(to) || taken)
         return Out::failure(ResourceError::NameTaken);
     const QFileInfo info(r->file);
     const QString file = info.dir().filePath(to + QLatin1Char('.') + info.suffix());

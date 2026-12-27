@@ -259,6 +259,27 @@ TEST(BrushResources, AShapesSettingsFileComesWithIt) {
     EXPECT_FALSE(QFile::exists(QDir(lib.kindFolder(ResourceKind::Shape)).filePath(QStringLiteral("Drop.ini"))));
 }
 
+// Windows copies a file's read-only mark with it, and deletes no file that has one: the settings of a shape imported from such a
+// file could be neither replaced nor removed.
+TEST(BrushResources, ReadOnlySettingsAreReplaced) {
+    QTemporaryDir source, dir;
+    QImage picture(32, 32, QImage::Format_Grayscale8);
+    picture.fill(0);
+    const QString pictureFile = source.filePath(QStringLiteral("Splash.png"));
+    ASSERT_TRUE(picture.save(pictureFile));
+    QFile ini(source.filePath(QStringLiteral("Splash.ini")));
+    ASSERT_TRUE(ini.open(QIODevice::WriteOnly));
+    ini.write("[Parameters]\nDensity = 40\n");
+    ini.close();
+    ASSERT_TRUE(ini.setPermissions(QFile::ReadOwner | QFile::ReadUser));
+    BrushResourceLibrary lib(dir.path());
+    ASSERT_TRUE(lib.importImage(ResourceKind::Shape, pictureFile).ok());
+    EXPECT_TRUE(lib.importImage(ResourceKind::Shape, pictureFile, BrushResourceLibrary::SameName::Replace).ok());
+    ASSERT_TRUE(lib.remove(ResourceKind::Shape, QStringLiteral("Splash")));
+    EXPECT_FALSE(QFile::exists(QDir(lib.kindFolder(ResourceKind::Shape)).filePath(QStringLiteral("Splash.ini"))));
+    ini.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ReadUser | QFile::WriteUser);  // so the folder can be deleted
+}
+
 // Flat Nib comes with a settings file that makes it a calligraphic nib: held still at its Angle, its stamps close enough that
 // none shows. Choosing it puts those into the tool's.
 TEST(BrushResources, FlatNibIsCalligraphic) {
@@ -351,6 +372,31 @@ TEST(BrushResources, ReplaceLeavesOnlyNew) {
     EXPECT_EQ(lib.forms().size(), before);
     EXPECT_EQ(qGray(lib.form(QStringLiteral("Mine"))->image.pixel(3, 3)), 90);
     EXPECT_FALSE(QFile::exists(QDir(lib.kindFolder(ResourceKind::BlotMap)).filePath(QStringLiteral("Mine.bmp"))));
+}
+
+// Windows and macOS keep one file for "Blots" and "blots": the second import must not write over the first.
+TEST(BrushResources, NamesDifferByMoreThanCase) {
+    QTemporaryDir dir, from;
+    BrushResourceLibrary lib(dir.path(), BrushResourceLibrary::BuiltIns::Left);
+    ASSERT_TRUE(lib.add({{ResourceKind::BlotMap, QStringLiteral("Mine"), grey(40)}}).ok());
+    const QString file = from.filePath(QStringLiteral("mine.png"));
+    ASSERT_TRUE(grey(90).save(file));
+    const auto both = lib.importImage(ResourceKind::BlotMap, file);
+    ASSERT_TRUE(both.ok());
+    EXPECT_EQ(both.value(), QStringLiteral("mine 2"));
+    ASSERT_NE(lib.form(QStringLiteral("Mine")), nullptr);
+    EXPECT_EQ(qGray(lib.form(QStringLiteral("Mine"))->image.pixel(3, 3)), 40) << "the first picture is kept";
+
+    const auto replaced = lib.importImage(ResourceKind::BlotMap, file, BrushResourceLibrary::SameName::Replace);
+    ASSERT_TRUE(replaced.ok());
+    EXPECT_EQ(replaced.value(), QStringLiteral("Mine")) << "the name the tools that use it know";
+    EXPECT_EQ(qGray(lib.form(QStringLiteral("Mine"))->image.pixel(3, 3)), 90);
+    EXPECT_EQ(lib.forms().size(), 2u);
+
+    EXPECT_EQ(lib.rename(ResourceKind::BlotMap, QStringLiteral("mine 2"), QStringLiteral("MINE")).error(), ResourceError::NameTaken);
+    const auto recased = lib.rename(ResourceKind::BlotMap, QStringLiteral("Mine"), QStringLiteral("MINE"));
+    ASSERT_TRUE(recased.ok()) << "its own name in other letters is free";
+    EXPECT_NE(lib.form(QStringLiteral("MINE")), nullptr);
 }
 
 TEST(BrushResources, RenameRefusesTakenName) {

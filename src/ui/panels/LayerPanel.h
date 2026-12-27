@@ -50,14 +50,13 @@ public:
     // place of the selection's: the keys act on the frames. It stays the layer painted on.
     void setCurrentDimmed(bool dimmed);
     bool currentDimmed() const { return m_currentDimmed; }
-    // While several frames are selected (MainWindow::severalFramesSelected) the panel is greyed, saying so: its layers are one
-    // frame's, and the Frames menu changes the selected frames.
+    // While several frames are selected (MainWindow::severalFramesSelected) the panel is greyed, and "Multiple frames selected" stands in
+    // place of the rows: they would be one frame's, and the Frames menu changes the selected frames.
     void setFramesSelected(bool several);
     bool framesSelected() const { return m_framesSelected; }
     // While the current frame is a composite's block (MainWindow::greyLayersOnBlock) the panel is greyed too, and "Composite selected"
     // stands in place of the rows: its layers are copies, changed only inside the composite. No line above the settings: one that came
-    // and went with each step between drawings and blocks would make the panel jump. With several frames selected it looks as it does
-    // for those.
+    // and went with each step between drawings and blocks would make the panel jump. With several frames selected it says that instead.
     void setOnBlock(bool onBlock);
     // The layer list's right-click menu: these groups of commands (the layer styles', the layer mask's, the menu bar's own) with a
     // separator between, acting on the row clicked, which is made current first as a left click would. The menu of a layer that is text
@@ -112,7 +111,7 @@ private:
     bool m_shiftHeld = false;  // eventFilter
     bool m_ctrlHeld = false;
     QLabel* m_framesNote = nullptr;  // "Multiple frames selected", shown with m_framesSelected
-    QStackedLayout* m_listArea = nullptr;  // m_view, or m_compositeNote in its place
+    QStackedLayout* m_listArea = nullptr;  // m_view, or m_framesNote or m_compositeNote in its place
     QLabel* m_compositeNote = nullptr;
     QWidget* m_controls = nullptr;
     QComboBox* m_modeCombo = nullptr;
