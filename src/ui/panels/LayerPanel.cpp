@@ -890,6 +890,10 @@ private:
         for (const QModelIndex& row : rows)
             m_move->ids.emplace_back(row.data(LayerTreeModel::LayerIdRole).toUInt());
         m_move->byPen = byPen;
+        // The pen's first moves, short of the drag distance, went on as mouse moves and put Qt's view in its own drag state, which
+        // nothing of Qt's ends once the move is the list's: it would draw its drop indicator, from an empty place, as a dot at the
+        // list's corner. The mouse's drag leaves that state as this returns.
+        setState(NoState);
         layerDelegate()->setRowsDragged(true);
         // The list keeps the pointer until it is let go, so its cursor shows over the buttons too.
         viewport()->setCursor(row_drag::cursor(viewport()->devicePixelRatioF()));
