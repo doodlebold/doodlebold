@@ -105,7 +105,7 @@ private:
     // The worker's own, untouched by anyone else while it runs.
     RoundTipEvaluator m_evaluator;
     StrokeBuffer m_buffer;
-    std::unordered_map<TileCoord, TilePtr, TileCoordHash> m_merged;  // each tile as last merged, for a plain grid's next merge
+    std::unordered_map<TileCoord, TilePtr, TileCoordHash> m_merged;  // each tile as last merged, where the next merge starts from it (TileMergeJob)
     StrokePaint m_paint;
     TiledImage m_before;
     std::optional<SelectionMask> m_selection;

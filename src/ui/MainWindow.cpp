@@ -23,6 +23,7 @@
 #include "ui/UsageMeters.h"
 #include "ui/ViewSelector.h"
 #include "ui/FileController.h"
+#include "ui/FileDrop.h"
 #include "ui/GlassPopups.h"
 #include "ui/KeysPage.h"
 #include "core/paint/StrokeMemory.h"
@@ -72,6 +73,7 @@
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QGuiApplication>
+#include <QSessionManager>
 #include <QLabel>
 #include <QMimeData>
 #include <QPointer>
@@ -155,6 +157,14 @@ MainWindow::MainWindow(QWidget* parent)
     m_options = new AppOptions(this);
     connect(m_options, &AppOptions::changed, this, &MainWindow::applyOptions);
     m_recovery = new RecoveryController(this);
+    // Asked while the session can still go on: by the time the system closes the window, it is ending the program too.
+    connect(
+        qGuiApp, &QGuiApplication::commitDataRequest, this,
+        [this](QSessionManager& session) {
+            if (!readyForSessionEnd(session.allowsInteraction()))
+                session.cancel();
+        },
+        Qt::DirectConnection);
     connect(m_recovery, &RecoveryController::documentRestored, this, &MainWindow::addDocument);
     connect(m_recovery, &RecoveryController::restoredWithNotes, this,
             [this](const QStringList& notes) { showError(notes.join(QLatin1Char('\n'))); });
@@ -261,7 +271,7 @@ void MainWindow::buildPanels() {
     RebuiltStroke::setResources(m_brushResources);
     // A picture renamed in Options > Resources: the tools that use it follow the new name.
     connect(m_brushResources, &BrushResourceLibrary::renamed, this, [this](ResourceKind kind, const QString& from, const QString& to) {
-        if (kind != ResourceKind::PaperTexture)
+        if (isForTools(kind))
             m_tools->renameResource(isForm(kind), from, to);
     });
     m_layers = new LayerPanel(this);
@@ -787,7 +797,7 @@ void MainWindow::setUpView(CanvasView* view, bool restoreView) {
             m_toolPanel->fixedPanels()->showTransform(view->transformMode());
     });
     connect(view, &CanvasView::viewChanged, this, &MainWindow::syncViewChecks);
-    connect(view, &CanvasView::paintRefused, this, [this](const QString& why) { showError(why); });
+    connect(view, &CanvasView::paintRefused, this, &MainWindow::refusePainting);
     connect(view, &CanvasView::strokePainted, m_colorAssets, &ColorAssets::addToHistory);
     if (!restoreView)
         QMetaObject::invokeMethod(view, &CanvasView::resetView, Qt::QueuedConnection);
@@ -804,7 +814,7 @@ void MainWindow::dragEnterEvent(QDragEnterEvent* e) {
     // (urls() returns a new list each time: begin() and end() must come from one list.)
     const QList<QUrl> urls = e->mimeData()->urls();
     if (std::ranges::any_of(urls, [](const QUrl& u) { return u.isLocalFile(); }))
-        e->acceptProposedAction();
+        acceptFilesAsCopy(e);
 }
 
 void MainWindow::dropEvent(QDropEvent* e) {
@@ -814,7 +824,7 @@ void MainWindow::dropEvent(QDropEvent* e) {
             paths << u.toLocalFile();
     if (paths.isEmpty())
         return;
-    e->acceptProposedAction();
+    acceptFilesAsCopy(e);
     // Opening can show dialogs: do it after the drop has finished, so the file manager is not kept waiting.
     QMetaObject::invokeMethod(this, [this, paths] { openFiles(paths); }, Qt::QueuedConnection);
 }
@@ -1342,6 +1352,21 @@ void MainWindow::restoreLayout() {
         }
     }
     m_colorLayouts.clear();
+}
+
+bool MainWindow::readyForSessionEnd(bool mayAsk) {
+    // First, as the system may end the program before the question is answered: the next start then offers the copies.
+    CanvasView::settleAllStrokes();
+    m_recovery->saveCopies();
+    m_recovery->waitForWrites();
+    bool unsaved = false;
+    for (int i = 0; i < m_tabs->count(); ++i)
+        unsaved = unsaved || m_tabs->canvasAt(i)->document()->isModified();
+    if (!unsaved || !mayAsk)
+        return true;
+    if (QApplication::activeModalWidget())
+        return false;  // an open dialog may be at work on a canvas, so none is closed under it
+    return m_tabs->requestCloseAll();
 }
 
 void MainWindow::closeEvent(QCloseEvent* e) {

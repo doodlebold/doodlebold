@@ -19,6 +19,9 @@ namespace doodlebold::layer_ops {
 
 EditResult<LayerId> addLayer(DocumentState& s);
 EditResult<LayerId> addFolder(DocumentState& s);
+// New Layer Folder with several layers chosen: a folder where the topmost of them is, holding them all, moved in as moveLayers moves
+// them; it is current. NoSuchLayer with none.
+EditResult<LayerId> addFolderHolding(DocumentState& s, const std::vector<LayerId>& ids);
 EditResult<LayerId> duplicate(DocumentState& s, LayerId id);
 // Duplicate Layer with several chosen: each (layer_ops::topMost, a folder with what is in it) duplicated just above itself, as
 // duplicate does; the top copy current. Returns the copies' ids, bottom to top. NoSuchLayer with none.
@@ -76,6 +79,16 @@ EditResult<> toFront(DocumentState& s, LayerId id);
 EditResult<> toBack(DocumentState& s, LayerId id);
 // Replaces the editable properties (id and kind are kept; opacity is clamped to 0..100; Pass Through is folders
 EditResult<> setProps(DocumentState& s, LayerId id, const LayerProps& props);
+// Paste and Clear Layer Styles: these layers' styles become `styles` (none: cleared). Styles change no paint, so a locked layer takes them
+// too. NoChange when every one had them already.
+EditResult<> setStyles(DocumentState& s, const std::vector<LayerId>& ids, const LayerStylesRef& styles);
+// OK in the Layer Styles dialog: these layers take the styles it changed, and keep their others (LayerStyles::withChanges). Locked layers and
+// NoChange as in setStyles.
+EditResult<> giveChangedStyles(DocumentState& s, const std::vector<LayerId>& ids, LayerStyles from, LayerStyles to);
+// Every style using Global Light, in these layers and the folders among them, lit from `angle`. Returns whether any changed.
+bool relight(std::vector<LayerNode>& layers, int angle);
+// The Pattern Overlays of these layers, and of all inside the folders among them, moved with their paint.
+void movePatterns(LayerStack& layers, const std::vector<LayerId>& ids, const QPoint& offset);
 // Clear / Fill. Fill respects Preserve Opacity (recolours, keeps coverage). With a selection both act on the selected
 // part only, each pixel moving toward transparent / the colour by its coverage.
 EditResult<> clear(DocumentState& s, LayerId id);
@@ -106,6 +119,8 @@ int maskValueOf(const QColor& color);
 EditResult<LayerId> addTextLayer(DocumentState& s, const TextContent& content);
 // Replaces a text layer's text; NoChange if it is the same.
 EditResult<> setText(DocumentState& s, LayerId id, const TextContent& content);
+// Makes a text layer an ordinary one, and paints a layer's styles into its pixels as they show, with its mask and its paper then; a folder
+// with styles becomes one layer, as Merge makes it. NoChange for a layer with neither text nor a style that shows.
 EditResult<> rasterize(DocumentState& s, LayerId id);
 // Draws a text layer's pixels from its text (after a file load, or when fonts may have changed).
 void renderText(LayerNode& node);

@@ -13,6 +13,8 @@ enum class EditError {
     NotARasterLayer,  // the operation needs pixels, the target is a folder
     LayerLocked,
     LayerHidden,
+    HiddenInTransformedFolder, // Transform on a folder that has a hidden layer or folder in it
+    HiddenInMovedFolder, // and moving or nudging one
     LastLayer,        // a document keeps at least one layer
     NothingBelow,     // Merge Down at the bottom of a folder
     InvalidMove,      // e.g. a folder into its own descendant
@@ -33,11 +35,18 @@ enum class EditError {
     LastShownTrack,   // at least one track stays shown
     NoSuchTrack,      // a track index outside the animation
     TrackLocked,      // changing or painting a locked track
+    TrackHidden,      // adding a layer while the chosen track is hidden
     UndoLetGo,        // Undo or redo reached a step whose pixels were let go: to keep within memory or the undo files' disk space
     CanvasSizeOutOfRange, // Canvas Size or Image Size asked for a side under 1 or past kMaxCanvasSide
     FilterFailed,     // a plugin's filter failed on part of the layer: nothing of it is kept
     Cancelled,        // an edit on every frame of an animation was stopped (its progress's Cancel): the canvas is as it was
-    TooManyLayers,    // Add Video would make more layers and folders than a file holds (file_limits::kMaxLayers)
+    InComposite,      // drawing or changing layers on a frame a composite shows: they are changed inside it
+    NestedComposite,  // a block going inside a composite (animation_ops::blockMayGo)
+    NoSuchComposite,  // a composite the canvas doesn't have
+    CompositeOpen,    // deleting only the open composite, adding sound or video, or Keep Only This Frame, while a composite is open
+    MoreThanAFileHolds,   // composites, their length or the frames past what a file holds (file_limits)
+    MoreLayersThanAFile,  // layers and folders past file_limits::kMaxLayers, by an edit of composites
+    TooManyLayers,    // Add Video or Repeat would make more layers and folders than a file holds (file_limits::kMaxLayers)
 };
 
 QString describe(EditError e);

@@ -5,6 +5,7 @@
 #include "core/io/PluginLoader.h"
 #include "core/layers/CanvasBackground.h"
 #include "core/layers/LayerId.h"
+#include "core/layers/LayerStyles.h"
 #include "core/options/KeyTable.h"
 #include "core/selection/SelectionMask.h"
 #include "core/transform/Resample.h"
@@ -102,6 +103,10 @@ public:
     // Once the window shows: unless Options › View turned it off, the once-a-day check that speaks only of a newer release.
     void checkForUpdatesAtStart();
 
+    // Before the user's session ends (a shutdown, a sign-out): asks about unsaved canvases as closing the window does, where the
+    // system lets it ask. False keeps the session going.
+    bool readyForSessionEnd(bool mayAsk);
+
 public slots:
     void newDocument();
     void openFiles(const QStringList& paths);
@@ -146,7 +151,10 @@ private:
         Recording,
         SeveralFrames,
         LayerMask,   // the current layer or folder has a mask
-        CopiedMask   // a mask has been copied (MainWindow::m_maskClip)
+        CopiedMask,  // a mask has been copied (MainWindow::m_maskClip)
+        LayerStyles,        // the current layer or folder shows a layer style
+        ChosenLayerStyles,  // one of the layers chosen in the Layers panel does
+        CopiedStyles        // layer styles have been copied (MainWindow::m_stylesClip)
     };
     struct Binding {
         std::function<void()> run;
@@ -198,6 +206,9 @@ private:
     // frames selected, Layer is named Frames with the commands that make one layer greyed, Frames' and Effects' commands say
     // they change the selected frames, and Selection is disabled. Run at the end of updateCommandStates.
     void updateFrameMenus();
+    // The Layers panel greyed while the current frame is a composite's block. While it plays the panel stays as it was when Play was
+    // pressed, rather than flicker as blocks and drawings pass.
+    void greyLayersOnBlock();
     QMenu* topMenu(const QString& name) const;
     // Frames › Bulk Change …: one change to many layers of the selected frames.
     void showBulkChange();
@@ -301,6 +312,7 @@ private:
     void pasteLayerMask();
     bool maskCopiedLast() const;
     void applyTurn(transform::Turn turn);
+    void showLayerStyles();
     void showGrowDialog(bool dilate);
     void populateQuickBar();
     void placeQuickBar();
@@ -314,6 +326,7 @@ private:
     void settleStrokesBefore(QObject* watched, QEvent* e);
     bool worksWhileAStrokePaints(const QWidget* widget) const;
     void showError(const QString& text);
+    void refusePainting(EditError why);
     // A plugin the last crash was in waits for the user's say; one not seen before (or changed) is offered.
     void askAboutPlugins();
     void withCanvas(const std::function<void(CanvasView*)>& f);
@@ -399,6 +412,9 @@ private:
     bool m_canRedo = false;
     QByteArray m_clipTag;  // marks our copy on the system clipboard (this process, this copy)
     std::optional<SelectionMask> m_maskClip;  // the mask Copy Layer Mask kept, until another is copied
+    // The styles Copy Layer Styles kept, until others are copied. Not on the system clipboard, where they would take the place of a
+    // picture or mask copied for Edit › Paste.
+    LayerStylesRef m_stylesClip;
     QByteArray m_maskClipTag;  // marks that copy on the system clipboard, as m_clipTag does a picture's
     bool m_clipboardHasMask = false;  // maskCopiedLast, noted as m_clipboardHasImage is
     QString m_title;

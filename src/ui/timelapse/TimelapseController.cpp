@@ -4,6 +4,7 @@
 #include "core/timelapse/TimelapseExport.h"
 #include "core/util/AppIdentity.h"
 #include "ui/Components.h"
+#include "ui/FrameProgress.h"
 #include "ui/timelapse/RecordingPill.h"
 
 #include <QApplication>
@@ -13,12 +14,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSettings>
-#include <QProgressDialog>
 #include <QStandardPaths>
-
-#include <atomic>
-#include <chrono>
-#include <thread>
 
 namespace doodlebold {
 
@@ -248,32 +244,10 @@ bool TimelapseController::exportTimelapse(Document* doc) {
     }
 
     // The frames are made and written on a thread of its own (the FFmpeg process lives there).
-    std::atomic<int> done{0};
-    std::atomic<bool> cancel{false};
-    std::atomic<bool> finished{false};
     TimelapseExportResult result;
-    const FfmpegTools& tools = *ffmpeg;
-    std::thread worker([&] {
-        result = doodlebold::exportTimelapse(tools, *recording, plan, settings, audio, [&](int n, int) {
-            done = n;
-            return !cancel.load();
-        });
-        finished = true;
-    });
-    const int total = static_cast<int>(plan.frames.size());
-    QProgressDialog progress(tr("Writing the timelapse …"), tr("Cancel"), 0, total, m_parent);
-    progress.setWindowTitle(tr("Export Timelapse"));
-    progress.setWindowModality(Qt::WindowModal);
-    progress.setMinimumDuration(300);
-    while (!finished) {
-        progress.setValue(std::min(done.load(), total - 1));
-        if (progress.wasCanceled())
-            cancel = true;
-        QApplication::processEvents(QEventLoop::AllEvents, 30);
-        std::this_thread::sleep_for(std::chrono::milliseconds(15));
-    }
-    worker.join();
-    progress.reset();
+    runUnderProgress(
+        m_parent, tr("Export Timelapse"), tr("Writing the timelapse …"), static_cast<int>(plan.frames.size()),
+        [&](const WorkProgress& progress) { result = doodlebold::exportTimelapse(*ffmpeg, *recording, plan, settings, audio, progress); });
     if (result.cancelled) {
         emit message(tr("Export cancelled"));
         return false;

@@ -515,9 +515,12 @@ void DabPainter::layBrushGroup(const Dab& dab, BrushGroupMask* ahead) {
         const float* shares = throughPaper ? m_paint.grain->keptSharesOf(coord) : nullptr;
         const Tile* beforeTile = throughPaper ? m_before.tile(coord.x, coord.y) : nullptr;
         const Reach* record = nullptr;
-        if (throughPaper && m_markerCell == 0)
+        if (throughPaper)
             if (const auto found = m_reach.find(coord); found != m_reach.end())
                 record = found->second.get();
+        TilePasses passes;
+        if (throughPaper && m_paint.countsMixingPasses)
+            m_passes.read(coord, sparePasses(), box.top() - coord.y * Tile::kSize, box.bottom() - coord.y * Tile::kSize, passes);
         std::vector<char> pickAt;  // a row's pixels within the pickup's reach (pickRow)
         for (int y = box.top(); y <= box.bottom(); ++y) {
             const auto [from, to] = extents[static_cast<std::size_t>(y - box.top())];
@@ -566,7 +569,7 @@ void DabPainter::layBrushGroup(const Dab& dab, BrushGroupMask* ahead) {
                     picked.channels[c] += sums[c];
                 continue;
             }
-            // The row's ways through the paper at once, four at a time as the merge works them out (mixingWaysThroughPaper), then each
+            // The row's ways through the paper at once, eight at a time as the merge works them out (mixingWaysThroughPaper), then each
             // pixel's, as shownAt shows it, added in its order.
             const int count = to - from + 1;
             const int first = indexIn(coord, from, y);
@@ -580,9 +583,10 @@ void DabPainter::layBrushGroup(const Dab& dab, BrushGroupMask* ahead) {
                 for (int n = 0; n < count; ++n)
                     ways[static_cast<std::size_t>(n)] =
                         mixingWayThroughPaper(m_paint, shares[first + n], before[static_cast<std::size_t>(n)],
-                                              painted[static_cast<std::size_t>(n)], shapeOf(*record, static_cast<std::size_t>(first + n)));
+                                              painted[static_cast<std::size_t>(n)], shapeOf(*record, static_cast<std::size_t>(first + n)),
+                                              m_paint.countsMixingPasses ? m_passes.at(coord, first + n, sparePasses()) : PixelPasses{});
             else
-                mixingWaysThroughPaper(m_paint, coord, first, before.data(), painted.data(), count, ways.data());
+                mixingWaysThroughPaper(m_paint, coord, first, before.data(), painted.data(), count, ways.data(), &passes);
             for (int x = from; x <= to; ++x) {
                 if (!wholeTile && mask[rowStart + static_cast<std::size_t>(x)] <= 0)
                     continue;
@@ -733,6 +737,8 @@ void DabPainter::layBrushGroup(const Dab& dab, BrushGroupMask* ahead) {
                         if (any)
                             waterLayEight(tile->px.data() + static_cast<std::size_t>(indexIn(coord, x, y)) * 4, run, targets);
                     }
+                if (x > from)
+                    noteSeveralAtOnce();
                 for (; x <= to; ++x) {
                     const std::int32_t value = mask[static_cast<std::size_t>((y - box.top()) * box.width() + (x - box.left()))];
                     if (value <= 0)
@@ -753,6 +759,8 @@ void DabPainter::layBrushGroup(const Dab& dab, BrushGroupMask* ahead) {
                 for (; x + kWideLanes - 1 <= to; x += kWideLanes)
                     brushLayEight(tile->px.data() + static_cast<std::size_t>(indexIn(coord, x, y)) * 4,
                                   mask.data() + static_cast<std::size_t>((y - box.top()) * box.width() + (x - box.left())), paint.data());
+            if (x > from)
+                noteSeveralAtOnce();
             for (; x <= to; ++x) {
                 const std::int32_t value = mask[static_cast<std::size_t>((y - box.top()) * box.width() + (x - box.left()))];
                 if (value <= 0)
@@ -856,11 +864,9 @@ void DabPainter::paintDab(const Dab& dab, BrushGroupMask* ahead) {
     const bool blurUnread = m_mixing.kind == TipMixing::Kind::WaterColor && m_melt <= 0.0f && !m_mixing.wetDetail;
     // The Marker laid pixel by pixel (a blot map or a brush shape) melts nothing, so its blur, which it reads only to melt, isn't worked
     // out. Its melt changed no pixel through any setting: with no Dilution it always carries opaque paint, whose colour a pixel takes
-    // wherever it lays. On its grid it still melts what's under a cell's points, and passes over a pixel with nothing under it
-    // (showMarkerPixel): so where nothing is under as far as the blur reads, the blur isn't worked out either.
-    const bool markerByPixel = m_mixing.kind == TipMixing::Kind::Marker && !m_mixing.transparentColour && m_mixing.meltColourOnly &&
-                               m_markerCell == 0 && m_gridCell == 0;
-    if ((m_wetness > 0.0f || m_melt > 0.0f) && !blurUnread && !markerByPixel && !(m_markerCell > 0 && nothingUnder(dab))) {
+    // wherever it lays.
+    const bool markerByPixel = m_mixing.kind == TipMixing::Kind::Marker && !m_mixing.transparentColour && m_mixing.meltColourOnly;
+    if ((m_wetness > 0.0f || m_melt > 0.0f) && !blurUnread && !markerByPixel) {
         const double radii = m_mixing.wetBlurRadii * blurReachAt(dab.pressure);
         if (coarseCellFor(dab, radii) > 1) {
             m_coarseWet = coarseBlurUnder(dab, radii);
@@ -878,7 +884,7 @@ void DabPainter::paintDab(const Dab& dab, BrushGroupMask* ahead) {
     m_blurPressed = static_cast<float>(m_mixing.blurStrength * maths::pow(share, m_mixing.blurPower));
     if (m_mixing.kind == TipMixing::Kind::Marker && !m_mixing.transparentColour) {
         prepareMarkerStamps(dab, paint);
-        if (m_markerBlot && m_markerCell == 0 && m_gridCell == 0)  // laid pixel by pixel, in rows (layBlotMarkerRow)
+        if (m_markerBlot)  // laid pixel by pixel, in rows (layBlotMarkerRow)
             fillBlotSure(dab);
     } else {
         prepareWholeStamps(m_stamps, dab, m_prepared);
@@ -888,8 +894,6 @@ void DabPainter::paintDab(const Dab& dab, BrushGroupMask* ahead) {
     const std::int64_t pixels = static_cast<std::int64_t>(dab.area.width()) * dab.area.height();
     if (m_gridCell > 0)
         layOnGrid(dab, paint, layings);
-    else if (m_markerCell > 0)
-        layMarkerOnGrid(dab, paint, layings);
     else if (m_onWorkers && pixels >= (m_tip.pictureStamps ? kParallelPicturePixels : kParallelPixels))
         layOnWorkers(dab, paint, layings);
     else
@@ -897,7 +901,7 @@ void DabPainter::paintDab(const Dab& dab, BrushGroupMask* ahead) {
             layInTile(dab, paint, laying);
     for (const Laying& laying : layings)
         m_changed.insert(laying.coord);
-    m_dirty |= dab.area.adjusted(-m_markerCell, -m_markerCell, m_markerCell, m_markerCell);  // a Marker cell is shown whole
+    m_dirty |= dab.area;
     shareSettledColumns(layings);
     packIdleReach(dab);
 }

@@ -9,6 +9,7 @@
 #include "ui/DocumentTabs.h"
 #include "ui/FileController.h"
 #include "ui/PanelCard.h"
+#include "ui/Toast.h"
 #include "ui/animation/AnimationController.h"
 #include "ui/animation/FrameStrip.h"
 #include "ui/animation/TimelinePanel.h"
@@ -49,6 +50,7 @@ void MainWindow::buildTimeline() {
     // The panel's own Timeline menu is its title.
     if (auto* title = card->findChild<QLabel*>(QStringLiteral("cardTitle")))
         title->hide();
+    connect(panel, &TimelinePanel::openColourChanged, card, &PanelCard::setOutline);
     m_tabs->setTimelinePanel(card);
     // Kept for each UI size, as the panels' sizes are (layoutKey).
     m_tabs->setTimelineHeight(
@@ -73,6 +75,7 @@ void MainWindow::buildTimeline() {
     connect(m_animation, &AnimationController::documentCreated, this, [this](Document* doc) { addDocument(doc, false); });
     m_files->setAnimationOpener([this](const QString& path) { return m_animation->newFromFile(path); });
     connect(m_animation, &AnimationController::timelineShownChanged, this, &MainWindow::setTimelineShown);
+    connect(m_animation, &AnimationController::playingChanged, this, &MainWindow::greyLayersOnBlock);
     connect(panel, &TimelinePanel::selectionChanged, this, &MainWindow::updateFrameStatus);
     connect(panel, &TimelinePanel::selectionChanged, this, &MainWindow::updateCommandStates);  // one frame or several
     // While frames are chosen in the timeline the keys are theirs, so the current layer looks less chosen; Copy, Cut and Paste
@@ -93,9 +96,25 @@ void MainWindow::buildTimeline() {
         case DocumentTabs::TimelineCommand::Next: m_animation->nextFrame(); break;
         }
     });
+    connect(m_tabs, &DocumentTabs::openCompositeRequested, m_animation, &AnimationController::openComposite);
+    connect(m_tabs, &DocumentTabs::closeCompositeRequested, m_animation, &AnimationController::closeComposite);
     m_frameStatus = new QLabel(this);
     m_frameStatus->setObjectName(QStringLiteral("frameStatus"));
     statusBar()->addWidget(m_frameStatus);
+}
+
+// A stroke that can't be: on a composite's frame, the message offers to open it there.
+void MainWindow::refusePainting(EditError why) {
+    const AnimationController::ShownComposite on = m_animation->shownComposite();
+    if (why != EditError::InComposite || !on.id) {
+        showRefusal(why);
+        return;
+    }
+    m_toasts->showMessage(tr("This frame is in the composite “%1”. Open it to draw on it.").arg(on.name), tr("Open"),
+                          [this, on, doc = QPointer<Document>(m_tabs->currentDocument())] {
+                              if (doc && doc == m_tabs->currentDocument())
+                                  m_animation->openComposite(on.id, on.beat);
+                          });
 }
 
 void MainWindow::registerAnimationCommands() {

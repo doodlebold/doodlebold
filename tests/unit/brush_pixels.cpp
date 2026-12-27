@@ -6,6 +6,7 @@
 //   doodlebold_brush_pixels --compare <dump dir> [--within] [--pictures <dir>] [--only <text>]   (another build or platform)
 //   doodlebold_brush_pixels --write <dir> [--checksums <file> [--only <text>]] [--cores <n>]
 //   doodlebold_brush_pixels --list [--only <text>]
+//   doodlebold_brush_pixels --parts <text> <text> ...                 (that --only with each, in turn, takes every case exactly once)
 //   doodlebold_brush_pixels --time [--only <text>] [--cores <n>]
 //   doodlebold_brush_pixels --check <dir> --dump <dir2>             (another platform: Linux's renders to compare with)
 //   ... --case <name>                                                 (one case by its whole name, in place of --only)
@@ -39,7 +40,8 @@
 // - recorded: the eight recorded strokes of tests/fixtures/recorded-3k-strokes.jsonl on one canvas with their tools, as
 //   doodlebold_recorded_strokes_bench paints them, as fast as they go and in the background.
 // - settings: grid cases with one setting changed (Opacity, pressure, Preserve Opacity, the transparent colour, a brush
-//   shape and its jitters, Randomize), and the selection pens.
+//   shape and its jitters, Randomize), the Pencil, Brush, Marker and Water Color scribbling with a blot map and a texture, and the
+//   selection pens.
 // - bristles: every tool a bristle map shapes, with Round Bristle at 50, 200 and 600 px and Sparse and Flat at 200, and at 200 px
 //   one change at a time (Hair, pressure on size, an empty layer, and on some tools Direction, the transparent colour, a backlog,
 //   the paper and a selection), and the Brush the pen lagged with on a 15000 px canvas.
@@ -62,6 +64,7 @@
 #include "core/tools/ToolBox.h"
 #include "core/tools/ToolBoxStore.h"
 #include "core/util/CpuCores.h"
+#include "core/util/WorkerPool.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -82,6 +85,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <random>
 #include <unordered_map>
 #include <vector>
 
@@ -100,6 +104,9 @@ const QColor kBlue(32, 80, 200);
 const QColor kTeal(0, 176, 176);
 const QColor kRecordedColour(40, 60, 140);  // doodlebold_recorded_strokes_bench's
 constexpr int kRecordedStabilizer = 12;
+
+// A blot map of a painter's own, grey all over: Doodlebold's own maps leave empty ground, which no number of passes fills.
+const QString kOwnNoise = QStringLiteral("Own Noise");
 
 constexpr std::array kPaintingTools = {ToolType::Pencil, ToolType::Brush,  ToolType::WaterColor,  ToolType::Marker, ToolType::Eraser,
                                        ToolType::Blur,   ToolType::Smudge, ToolType::PixelArtPen, ToolType::Clone};
@@ -348,6 +355,25 @@ void addSettings(std::vector<Case>& cases) {
         bristle.name = QStringLiteral("forms/brush-%1-flat-bristle").arg(sizeName(px));
         variant(bristle, QStringLiteral("randomize20"), [](BrushSettings& s) { s.bristleRandomize = kBristleRandomizeMost; });
     }
+    // A painter's Pencil with a blot map and a scaled-down texture, scribbling 24 times over one place in one stroke: how fast the paper's
+    // dark grains fill, and that they go on filling after the light ones are full. The Brush, Marker and Water Color fill it by rules of
+    // their own.
+    for (const ToolType tool : {ToolType::Pencil, ToolType::Brush, ToolType::Marker, ToolType::WaterColor}) {
+        Case scribble;
+        scribble.tool = tool;
+        scribble.strokes = kStrokes + QStringLiteral("scribble-p100.jsonl");
+        scribble.sizePx = 14.4;
+        scribble.form = kOwnNoise;
+        scribble.texture = QStringLiteral("Paper Grain");
+        scribble.adjust = [](BrushSettings& s) {
+            s.edge = kEdgePresets - 1;
+            s.formStrength = 53;
+            s.textureScale = 26;
+            s.textureStrength = 100;
+        };
+        scribble.name = QStringLiteral("settings/%1-14.4px-blot-map-paper-grain-scribble").arg(toolName(tool));
+        cases.push_back(scribble);
+    }
     for (const Case::Target pen : {Case::Target::SelectionPen, Case::Target::SelectionEraser})
         for (const int px : {50, 600}) {
             const ToolType tool = pen == Case::Target::SelectionPen ? ToolType::SelectionPen : ToolType::SelectionEraser;
@@ -549,9 +575,26 @@ BrushSettings settingsOf(const Case& c) {
     return s.clamped();
 }
 
+// kOwnNoise's picture: the same everywhere, as the generator's numbers are, unlike a distribution's.
+QImage ownNoise() {
+    constexpr int kSide = 64, kDarkest = 40, kGreys = 160;  // px, and its greys: 40 to 199
+    std::mt19937 random(1);
+    QImage noise(kSide, kSide, QImage::Format_Grayscale8);
+    for (int y = 0; y < kSide; ++y)
+        for (int x = 0; x < kSide; ++x)
+            noise.scanLine(y)[x] = static_cast<uchar>(kDarkest + random() % kGreys);
+    return noise;
+}
+
 const BrushResourceLibrary& builtInPictures() {
-    static QTemporaryDir folder;  // none of the user's own pictures, only those that come with Doodlebold
-    static const BrushResourceLibrary library(folder.path());
+    static QTemporaryDir folder;  // none of the user's own pictures, only those that come with Doodlebold, and kOwnNoise
+    static const BrushResourceLibrary library = [] {
+        const QString blots = folder.filePath(QStringLiteral("forms/blots"));
+        QDir().mkpath(blots);
+        if (!ownNoise().save(blots + QLatin1Char('/') + kOwnNoise + QStringLiteral(".png")))
+            std::fprintf(stderr, "can't write %s\n", qPrintable(kOwnNoise));
+        return BrushResourceLibrary(folder.path());
+    }();
     return library;
 }
 
@@ -1024,6 +1067,7 @@ struct Options {
     QString out;
     QString dump;  // --check also keeps each render's tiles here
     QString pictures;  // --compare writes side-by-side pictures here
+    QStringList parts;
     int cores = 0;
 };
 
@@ -1039,6 +1083,19 @@ int list(const Options& o) {
     for (const Case& c : chosenCases(o))
         std::printf("%s%s\n", qPrintable(c.name), c.png ? "  (png)" : "");
     return 0;
+}
+
+// The tests paint the cases in parts (tests/CMakeLists.txt): one that no part takes would never be checked.
+int checkParts(const QStringList& parts) {
+    int wrong = 0;
+    for (const Case& c : allCases()) {
+        const auto takers = std::count_if(parts.begin(), parts.end(), [&](const QString& part) { return c.name.contains(part); });
+        if (takers == 1)
+            continue;
+        std::printf("%s is in %d parts\n", qPrintable(c.name), static_cast<int>(takers));
+        ++wrong;
+    }
+    return wrong == 0 ? 0 : 1;
 }
 
 int time(const Options& o) {
@@ -1124,7 +1181,8 @@ int check(const Options& o) {
         if (doc && !o.out.isEmpty())
             writeDifference(o, c, *doc);
     }
-    std::printf("%zu cases in %.1f s, %d differ\n", cases.size(), msSince(start) / 1000.0, differ);
+    std::printf("%zu cases in %.1f s, painted on %d threads, %d differ\n", cases.size(), msSince(start) / 1000.0,
+                WorkerPool::forStrokes().size(), differ);
     return differ == 0 ? 0 : 1;
 }
 
@@ -1175,6 +1233,8 @@ std::optional<Options> optionsFrom(const QStringList& args) {
             o.mode = a.mid(2);
         else if ((a == QLatin1String("--check") || a == QLatin1String("--write")) && hasValue)
             o.mode = a.mid(2), o.dir = args[++i];
+        else if (a == QLatin1String("--parts") && hasValue)
+            o.mode = a.mid(2), o.parts = args.mid(i + 1), i = static_cast<int>(args.size());
         else if (a == QLatin1String("--compare") && hasValue)
             o.mode = QStringLiteral("compare"), o.dir = args[++i];
         else if (a == QLatin1String("--dump") && hasValue)
@@ -1208,18 +1268,25 @@ int main(int argc, char** argv) {
         std::fprintf(
             stderr,
             "usage: %s --check <dir> [--checksums <file>] [--only <text>] [--out <dir>] [--cores <n>] | --write <dir> [--cores <n>] | "
-            "--list [--only <text>] | --time [--only <text>] [--cores <n>] | "
+            "--list [--only <text>] | --parts <text>... | --time [--only <text>] [--cores <n>] | "
             "--check <dir> --dump <dir2> | --compare <dir2> [--within] [--pictures <dir3>] [--only <text>] [--cores <n>]\n",
             argv[0]);
         return 2;
     }
     if (o->cores > 0)
         cpu_cores::setLimit(o->cores);
+    // Held to fewer cores (a quota, an affinity), it would check less than it says.
+    if (o->cores > 0 && cpu_cores::used() != o->cores) {
+        std::fprintf(stderr, "asked for %d cores, but this process has only %d\n", o->cores, cpu_cores::used());
+        return 2;
+    }
     // Every case paints in full: what's in memory from the cases before it must never change a result.
     stroke_memory::usableOverride() = -1;
     RebuiltStroke::setResources(&builtInPictures());
     if (o->mode == QLatin1String("list"))
         return list(*o);
+    if (o->mode == QLatin1String("parts"))
+        return checkParts(o->parts);
     if (o->mode == QLatin1String("time"))
         return time(*o);
     if (o->mode == QLatin1String("write"))

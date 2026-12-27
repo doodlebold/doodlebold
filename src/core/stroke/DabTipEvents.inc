@@ -17,8 +17,7 @@ bool DabPainter::laysEvents() const {  // the Marker's own laying: not every too
 }
 
 bool DabPainter::keepsWhole() const {
-    return m_mixing.kind == TipMixing::Kind::Marker && !m_mixing.transparentColour && m_markerCell == 0 && m_tip.form &&
-           m_tip.form->fixedToCanvas();
+    return m_mixing.kind == TipMixing::Kind::Marker && !m_mixing.transparentColour && m_tip.form && m_tip.form->fixedToCanvas();
 }
 
 // The Marker laid a pen event at a time: one mask a group, each pixel's top never falling. The soft Shapes' edge sits
@@ -208,6 +207,8 @@ void DabPainter::layEvent(const Dab& dab, const Premultiplied& paint) {
             for (; i + kWideLanes <= count; i += kWideLanes)
                 markerTowardEight(px + i * 4, tops ? tops + i : nullptr, top, static_cast<float>(mask) / static_cast<float>(kMaskOne),
                                   straight.data(), opacityScale, ceilingOnly);
+        if (i > 0)
+            noteSeveralAtOnce();
         for (; i < count; ++i) {
             float runTop = top;
             toward(px + i * 4, tops ? tops[i] : runTop, top, mask);
@@ -417,6 +418,7 @@ void DabPainter::layEvent(const Dab& dab, const Premultiplied& paint) {
                     continue;
                 }
                 if (bitsFit && inLanes) {
+                    noteSeveralAtOnce();
                     // kWideLanes pixels of the run at a time, each taking the stamps as one pixel takes them below.
                     for (int x0 = runFrom; x0 <= to; x0 += kWideLanes) {
                         const int lanes = std::min(kWideLanes, to - x0 + 1);

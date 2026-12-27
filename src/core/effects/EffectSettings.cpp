@@ -146,6 +146,26 @@ bool isPointEffect(const EffectSettings& s) {
     }
 }
 
+bool worksOnMask(const EffectSettings& s) {
+    switch (s.kind) {
+    case EffectKind::BrightnessContrast:
+    case EffectKind::Levels:
+    case EffectKind::Invert:
+    case EffectKind::Posterize:
+    case EffectKind::GaussianBlur:
+    case EffectKind::MotionBlur:
+    case EffectKind::RadialBlur:
+    case EffectKind::UnsharpMask:
+    case EffectKind::AddNoise: return true;
+    case EffectKind::HueSaturation:
+    case EffectKind::ColorBalance:
+    case EffectKind::Desaturate:
+    case EffectKind::ChromaticAberration:
+    case EffectKind::Plugin: return false;
+    }
+    return false;
+}
+
 QString effectTitle(const EffectSettings& s) {
     return s.kind == EffectKind::Plugin ? s.plugin->name() : effectTitle(s.kind);
 }

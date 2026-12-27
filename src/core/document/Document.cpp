@@ -1,6 +1,7 @@
 #include "core/document/Document.h"
 
 #include "core/animation/AnimationOps.h"
+#include "core/animation/Composites.h"
 #include "core/animation/FrameReadAhead.h"
 #include "core/animation/FrameStore.h"
 
@@ -9,7 +10,9 @@
 #include "core/document/SelectionEdits.h"
 #include "core/document/TransformEdits.h"
 #include "core/document/UndoDisk.h"
+#include "core/io/FileLimits.h"
 #include "core/layers/Compositor.h"
+#include "core/layers/StyleRender.h"
 #include "core/paint/StrokeMemory.h"
 #include "core/timelapse/TimelapseRecorder.h"
 #include "core/util/CanvasIdle.h"
@@ -28,6 +31,7 @@
 namespace doodlebold {
 
 int Document::s_untitledCounter = 0;
+int Document::s_documentCounter = 0;
 
 namespace {
 
@@ -36,17 +40,33 @@ template <typename Op> auto framed(Op op) {
     return [op = std::move(op)](DocumentState& s) { return animation_ops::inFrame(s, op); };
 }
 
+// A command that adds a layer, refused while the chosen track is hidden: none of its frames is in the stack to take the layer, which
+// would belong to no frame, and a file can't hold that. Paste and Import Layer too, so one rule holds for them all.
+template <typename Op> auto addingLayer(Op op) {
+    return [op = std::move(op)](DocumentState& s) {
+        using R = decltype(op(s));
+        const AnimationTrack* t = s.animation.track();
+        return t && t->hidden ? R::failure(EditError::TrackHidden) : op(s);
+    };
+}
+
+// The longer side of a thumbnail `height` pixels high.
+int thumbnailSide(const QSize& canvas, int height) {
+    return std::max(1, height * std::max(canvas.width(), canvas.height()) / std::max(1, canvas.height()));
+}
+
 // Each layer's thumbnail, `maxSide` pixels at most, drawn at its opacity over the paper (Document::cellThumbnail).
 QImage layerThumbnails(const std::vector<LayerNode>& nodes, const QSize& canvas, int maxSide, int height, const QColor& paper) {
     QImage out;
     for (const LayerNode& n : nodes) {
-        const QImage layer = n.isFolder() ? Compositor::flatten({&n}, canvas).thumbnail(maxSide) : n.pixels.thumbnail(maxSide);
+        const bool flattened = n.isFolder() || n.props.styles.shows();
+        const QImage layer = flattened ? Compositor::flatten({&n}, canvas).thumbnail(maxSide) : n.pixels.thumbnail(maxSide);
         if (out.isNull()) {
             out = QImage(layer.size(), QImage::Format_RGBA8888_Premultiplied);
             out.fill(paper);
         }
         QPainter p(&out);
-        p.setOpacity(n.props.opacity / 100.0);
+        p.setOpacity(flattened ? 1.0 : n.props.opacity / 100.0);  // a flattened picture has it already
         p.drawImage(0, 0, layer);
     }
     if (out.isNull()) {
@@ -126,8 +146,8 @@ Document::Document(DocumentContent content, QObject* parent)
     : QObject(parent),
       m_state(std::move(content.state)),
       m_projection(m_state.layers.size(), m_state.background),
-      m_display(m_state.layers.size(), m_state.background),
-      m_resolution(content.resolution > 0 ? content.resolution : kDefaultResolution) {
+      m_display(m_state.layers.size(), m_state.background) {
+    m_state.resolution = content.resolution > 0 ? content.resolution : kDefaultResolution;
     if (!m_state.layers.find(m_state.current)) {
         const auto order = m_state.layers.displayOrder();
         m_state.current = order.empty() ? kNoLayer : order.front()->props.id;
@@ -228,12 +248,12 @@ void Document::syncFrameTimer() {
 }
 
 void Document::captureStrokeFrame() {
-    if (!m_painting || !m_recorder || m_recorder->isPaused())
+    if (!m_painting || m_strokeFramesHeld || !m_recorder || m_recorder->isPaused())
         return;
     // Zoomed out, a stroke shows as the view's reduced blocks and reaches the layer only at its end: its frames are those
     // blocks enlarged (softer than the canvas; the step ending the stroke stores it exactly).
-    const TimelapseRecorder::TileImages over = m_projection.takeStrokeFrameTiles(m_state.layers);
-    m_recorder->record(TimelapseStep::Kind::Partial, m_projection.image(m_state.layers), over.empty() ? nullptr : &over);
+    const TimelapseRecorder::TileImages over = m_projection.takeStrokeFrameTiles(shownLayers());
+    m_recorder->record(TimelapseStep::Kind::Partial, m_projection.image(shownLayers()), over.empty() ? nullptr : &over);
 }
 
 void Document::dropStrokeFrames() {
@@ -244,7 +264,7 @@ void Document::dropStrokeFrames() {
 void Document::recordStep(TimelapseStep::Kind kind) {
     if (!m_recorder || m_recorder->isPaused())
         return;
-    if (m_recorder->record(kind, m_projection.image(m_state.layers)))
+    if (m_recorder->record(kind, m_projection.image(shownLayers())))
         emit recordingChanged();
 }
 
@@ -342,7 +362,7 @@ int Document::redoTarget() const {
 }
 
 DocumentContent Document::content() const {
-    return {m_state, m_resolution, m_view, timelapse(), std::nullopt};  // its older video was taken as the document was made
+    return {m_state, m_state.resolution, m_view, timelapse(), std::nullopt};  // its older video was taken as the document was made
 }
 
 QString Document::displayName() const {
@@ -469,15 +489,20 @@ void Document::invalidate(const QRect& rect) {
 
 void Document::installState(DocumentState s) {
     const bool resized = s.layers.size() != m_state.layers.size();
-    const QRect area = resized ? QRect() : changedArea(m_state.layers, s.layers);
+    const QRect area = resized ? QRect() : changedArea(shownLayers(), s.layers);
     const QRect selectionArea = selectionChangedArea(m_state.selection, s.selection);
     const LayerId oldCurrent = m_state.current;
     const bool oldMaskTarget = m_state.maskTarget;
     const bool bgChanged = !(s.background == m_state.background);
+    const bool newResolution = s.resolution != m_state.resolution;
+    const bool turned = s.canvasTurns != m_state.canvasTurns;
     const auto playhead = [](const Animation& a) { return std::tuple(a.currentFrame(), a.beat, a.currentTrack); };
     const auto oldPlayhead = playhead(m_state.animation);
     s.animation.view = m_state.animation.view;  // the timeline's view is not part of an undo step
+    // Nor are the composites' ids handed out: one undone is never another's, so a block copied before the undo can't play that one.
+    s.animation.nextCompositeId = std::max(s.animation.nextCompositeId, m_state.animation.nextCompositeId);
     m_state = std::move(s);
+    m_stylesPreview.reset();
     if (!m_state.layers.find(m_state.current)) {
         const auto order = m_state.layers.displayOrder();
         m_state.current = order.empty() ? kNoLayer : order.front()->props.id;
@@ -503,6 +528,10 @@ void Document::installState(DocumentState s) {
     }
     rebuildUnderlay();
     readAhead();
+    if (newResolution)
+        emit resolutionChanged();
+    if (turned)
+        emit canvasTurned();
     emit layersChanged();
     emit animationChanged();
     if (playhead(m_state.animation) != oldPlayhead)
@@ -517,8 +546,8 @@ void Document::installState(DocumentState s) {
 
 // What the read-ahead holds in memory, the most urgent first (frames-off-memory design, part 5): the frames of the beat the canvas
 // shows, which a scrub or playback showing previews waits for; while playing, those of the next FrameReadAhead::kPlayAhead beats
-// in play order; then each shown track's frames near its frame there (FrameStore::kNearFrames, or as far as the onion skins reach
-// where that is more), nearest first, so stepping to the next frame finds it read. Only with a frame store: without one every
+// in play order; then each shown track's pictures near its picture there (FrameStore::kNearFrames, or as far as the onion skins
+// reach where that is more), nearest first, so stepping to the next frame finds it read. Only with a frame store: without one every
 // frame is in memory.
 void Document::readAhead() {
     if (!FrameStore::shared()) {
@@ -546,15 +575,17 @@ void Document::readAhead() {
         }
     }
     const int reach = std::max({FrameStore::kNearFrames, a.view.onionBefore, a.view.onionAfter});
-    for (int d = 1; d <= reach; ++d)
-        for (const AnimationTrack& t : a.tracks) {
-            if (t.hidden || !t.hasFrames())
-                continue;
-            const int at = t.frameAtBeat(shown);
-            for (const int f : {at - d, at + d})
-                if (f >= 0 && f < t.frameCount() && f != t.current)
-                    add(t.frames[static_cast<std::size_t>(f)].layers);
+    std::vector<std::vector<std::vector<animation_ops::ShownFrame>>> beside;  // each shown track's pictures before, then after
+    for (const AnimationTrack& t : a.tracks)
+        if (!t.hidden && t.hasFrames()) {
+            beside.push_back(animation_ops::picturesBefore(a, t, shown, reach));
+            beside.push_back(animation_ops::picturesAfter(a, t, shown, reach));
         }
+    for (std::size_t d = 0; d < std::size_t(reach); ++d)
+        for (const auto& pictures : beside)
+            if (d < pictures.size())
+                for (const animation_ops::ShownFrame& neighbour : pictures[d])
+                    add(neighbour.frame->layers);
     m_readAhead->want(wanted);
 }
 
@@ -589,9 +620,16 @@ template <typename Op> auto Document::apply(const QString& text, Op&& op, int me
     R result = op(next);
     if (!result)
         return result;  // `next` may be half-modified; it is dropped
+    // Whatever the edit is, it changes no copy of a composite's layers; and after normalize, that no layer it made joined one.
+    if (!animation_ops::blocksUntouched(next))
+        return R::failure(EditError::InComposite);
     animation_ops::normalize(next);
+    if (!animation_ops::blocksUntouched(next))
+        return R::failure(EditError::InComposite);
     canvas_idle::changed();  // before the frames it sealed reach the frame store, which waits for quiet
     animation_ops::sealStack(next);
+    if (const std::optional<EditError> past = animation_ops::pastFileLimits(next.animation))
+        return R::failure(*past);
     DocumentState before = m_state;
     installState(next);
     pushUndo(new StateCommand(this, std::move(before), std::move(next), text, mergeKey, mergeLayer, changes));
@@ -628,12 +666,17 @@ bool Document::showCurrentTrack() {
 
 EditResult<LayerId> Document::addLayer() {
     (void)showCurrentTrack();
-    return apply(tr("New Layer"), framed([](DocumentState& s) { return layer_ops::addLayer(s); }));
+    return apply(tr("New Layer"), addingLayer(framed([](DocumentState& s) { return layer_ops::addLayer(s); })));
 }
 
 EditResult<LayerId> Document::addFolder() {
     (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
-    return apply(tr("New Layer Folder"), framed([](DocumentState& s) { return layer_ops::addFolder(s); }));
+    return apply(tr("New Layer Folder"), addingLayer(framed([](DocumentState& s) { return layer_ops::addFolder(s); })));
+}
+
+EditResult<LayerId> Document::addFolderHolding(const std::vector<LayerId>& ids) {
+    (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
+    return apply(tr("New Layer Folder"), addingLayer(framed([&ids](DocumentState& s) { return layer_ops::addFolderHolding(s, ids); })));
 }
 
 EditResult<LayerId> Document::duplicateLayer(LayerId id) {
@@ -678,11 +721,12 @@ EditResult<LayerId> Document::mergeVisible() {
 
 EditResult<LayerId> Document::flattenImage() {
     (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
-    return apply(tr("Flatten Image"), framed([](DocumentState& s) { return layer_ops::flatten(s); }));
+    return apply(tr("Flatten Image"), addingLayer(framed([](DocumentState& s) { return layer_ops::flatten(s); })));
 }
 
 EditResult<> Document::reverseCanvas(bool horizontal, const FrameProgress& progress) {
     return apply(horizontal ? tr("Flip Canvas Horizontal") : tr("Flip Canvas Vertical"), [&](DocumentState& s) {
+        ++s.canvasTurns;
         return animation_ops::onEveryFrame(s, [horizontal](DocumentState& t) { return layer_ops::reverseCanvas(t, horizontal); }, progress);
     });
 }
@@ -695,20 +739,37 @@ EditResult<> Document::trimCanvas(const FrameProgress& progress) {
 
 EditResult<> Document::rotateCanvas(bool clockwise, const FrameProgress& progress) {
     return apply(clockwise ? tr("Rotate Canvas 90deg. CW") : tr("Rotate Canvas 90deg. CCW"), [&](DocumentState& s) {
+        ++s.canvasTurns;
         return animation_ops::onEveryFrame(s, [clockwise](DocumentState& t) { return layer_ops::rotateCanvas(t, clockwise); }, progress);
     });
 }
 
-EditResult<> Document::resizeCanvas(const QSize& size, Qt::Alignment anchor, const FrameProgress& progress) {
+EditResult<> Document::resizeCanvas(const QSize& size, Qt::Alignment anchor, const FrameProgress& progress, const FrameFits& fits) {
     const QPoint offset = layer_ops::canvasOffset(this->size(), size, anchor);
     return apply(tr("Canvas Size"), [&](DocumentState& s) {
-        return animation_ops::onEveryFrame(s, [&](DocumentState& t) { return layer_ops::resizeCanvas(t, size, offset); }, progress);
+        return animation_ops::onEveryFrame(
+            s,
+            [&](DocumentState& t) {
+                return fits && !fits(t) ? EditResult<>::failure(EditError::Cancelled) : layer_ops::resizeCanvas(t, size, offset);
+            },
+            progress);
     });
 }
 
-EditResult<> Document::scaleImage(const QSize& size, transform::ScaleFilter filter, const FrameProgress& progress) {
+EditResult<> Document::scaleImage(const QSize& size, transform::ScaleFilter filter, std::optional<double> resolution,
+                                  const FrameProgress& progress, const FrameFits& fits) {
+    const double wanted =
+        resolution ? std::clamp(*resolution, file_limits::kLeastResolution, file_limits::kMostResolution) : this->resolution();
     return apply(tr("Image Size"), [&](DocumentState& s) {
-        return animation_ops::onEveryFrame(s, [&](DocumentState& t) { return layer_ops::scaleCanvas(t, size, filter); }, progress);
+        const bool newResolution = std::exchange(s.resolution, wanted) != wanted;
+        if (newResolution && size == s.layers.size())
+            return EditResult<>{};
+        return animation_ops::onEveryFrame(
+            s,
+            [&](DocumentState& t) {
+                return fits && !fits(t) ? EditResult<>::failure(EditError::Cancelled) : layer_ops::scaleCanvas(t, size, filter);
+            },
+            progress);
     });
 }
 
@@ -775,7 +836,7 @@ EditResult<> Document::setLayerProps(LayerId id, const LayerProps& props, int me
 
 EditResult<LayerId> Document::addTextLayer(const TextContent& content) {
     (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
-    return apply(tr("New Text Layer"), framed([&](DocumentState& s) { return layer_ops::addTextLayer(s, content); }));
+    return apply(tr("New Text Layer"), addingLayer(framed([&](DocumentState& s) { return layer_ops::addTextLayer(s, content); })));
 }
 
 EditResult<> Document::setText(LayerId id, const TextContent& content, int mergeKey) {
@@ -786,6 +847,72 @@ EditResult<> Document::setText(LayerId id, const TextContent& content, int merge
 EditResult<> Document::rasterizeLayer(LayerId id) {
     id = reachLayer(id);  // the current track's own, shown (reachLayer)
     return apply(tr("Rasterize"), [id](DocumentState& s) { return layer_ops::rasterize(s, id); });
+}
+
+namespace {
+
+EditResult<> lightEveryFrame(DocumentState& s, int angle, const Document::FrameProgress& progress) {
+    s.globalLight = angle;
+    return animation_ops::onEveryFrame(
+        s,
+        [&](DocumentState& t) {
+            // A frame with nothing to change keeps its layers as they are; the canvas itself has changed all the same.
+            const bool relit = layer_ops::relight(t.layers.root().children, angle);
+            return relit || &t == &s ? EditResult<>{} : EditResult<>::failure(EditError::NoChange);
+        },
+        progress);
+}
+
+}
+
+EditResult<> Document::pasteLayerStyles(const std::vector<LayerId>& ids, const LayerStylesRef& styles) {
+    (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
+    return apply(tr("Paste Layer Styles"), [&](DocumentState& s) { return layer_ops::setStyles(s, ids, styles); });
+}
+
+EditResult<> Document::clearLayerStyles(const std::vector<LayerId>& ids) {
+    (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
+    return apply(tr("Clear Layer Styles"), [&](DocumentState& s) { return layer_ops::setStyles(s, ids, {}); });
+}
+
+void Document::previewLayerStyles(const std::vector<LayerId>& ids, const LayerStyles& from, const LayerStyles& to, int light) {
+    DocumentState next = m_state;  // the tiles are shared
+    next.globalLight = LayerStyles::wholeTurns(light);
+    layer_ops::relight(next.layers.root().children, next.globalLight);
+    if (const EditResult<> given = layer_ops::giveChangedStyles(next, ids, from, to); !given && given.error() != EditError::NoChange)
+        return;
+    const QRect area = changedArea(shownLayers(), next.layers);
+    m_stylesPreview = std::move(next.layers);
+    canvas_idle::changed();  // the Navigator and the thumbnails wait until the values rest
+    invalidate(area);
+}
+
+void Document::endStylesPreview() {
+    if (!m_stylesPreview)
+        return;
+    const LayerStack shown = *std::exchange(m_stylesPreview, std::nullopt);
+    invalidate(changedArea(shown, m_state.layers));
+}
+
+EditResult<> Document::applyLayerStyles(const std::vector<LayerId>& ids, const LayerStyles& from, const LayerStyles& to, int light,
+                                        const FrameProgress& progress) {
+    (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
+    light = LayerStyles::wholeTurns(light);
+    return apply(tr("Layer Styles"), [&](DocumentState& s) -> EditResult<> {
+        const bool turned = light != s.globalLight;
+        if (turned)
+            if (const EditResult<> lit = lightEveryFrame(s, light, progress); !lit)
+                return lit;
+        const EditResult<> styled = layer_ops::giveChangedStyles(s, ids, from, to);
+        return !styled && turned && styled.error() == EditError::NoChange ? EditResult<>{} : styled;
+    });
+}
+
+EditResult<> Document::setGlobalLight(int angle, const FrameProgress& progress) {
+    angle = LayerStyles::wholeTurns(angle);
+    if (angle == m_state.globalLight)
+        return EditResult<>::failure(EditError::NoChange);
+    return apply(tr("Global Light"), [&](DocumentState& s) { return lightEveryFrame(s, angle, progress); });
 }
 
 EditResult<> Document::clearLayers(const std::vector<LayerId>& ids) {
@@ -943,6 +1070,21 @@ EditResult<> Document::moveLayerExactly(LayerId id, transform::Turn turn, const 
     return apply(text, [&](DocumentState& s) { return transform_edits::moveLayerExactly(s, id, turn, offset); });
 }
 
+namespace {
+
+// A layer's picture for other programs: a whole one as its styles show it, a selected part its paint alone.
+std::optional<ClipboardImage> pictureOf(const LayerNode& n, const SelectionMask* area) {
+    if (area || !n.props.styles.shows())
+        return clipboard::copy(n.pixels, area);
+    LayerNode shown = n;
+    shown.props.visible = true;
+    shown.props.opacity = 100;
+    shown.props.mode = BlendMode::Normal;
+    return clipboard::copy(Compositor::flatten({&shown}, n.pixels.size()), nullptr);
+}
+
+}
+
 EditResult<ClipboardImage> Document::copy(LayerId id) const {
     using R = EditResult<ClipboardImage>;
     const LayerNode* n = m_state.layers.find(id);
@@ -951,7 +1093,7 @@ EditResult<ClipboardImage> Document::copy(LayerId id) const {
     if (n->isFolder())
         return R::failure(EditError::NotARasterLayer);
     const SelectionMask* area = m_state.selection ? &*m_state.selection : nullptr;
-    auto picture = clipboard::copy(n->pixels, area);
+    auto picture = pictureOf(*n, area);
     if (!picture)
         return R::failure(EditError::NoChange);
     return withLayer(std::move(*picture), *n, area);
@@ -996,7 +1138,7 @@ EditResult<ClipboardImage> Document::cut(LayerId id) {
         if (n->isText())
             return R::failure(EditError::NotForThisLayer);
         const SelectionMask* area = s.selection ? &*s.selection : nullptr;
-        auto picture = clipboard::copy(n->pixels, area);
+        auto picture = pictureOf(*n, area);
         if (!picture)
             return R::failure(EditError::NoChange);
         ClipboardImage clip = withLayer(std::move(*picture), *n, area);
@@ -1030,7 +1172,7 @@ EditResult<LayerId> Document::paste(const ClipboardImage& picture, bool keepSele
         return pasted ? EditResult<LayerId>(pasted.value().back()) : EditResult<LayerId>::failure(pasted.error());
     }
     (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
-    return apply(tr("Paste"), [&](DocumentState& s) -> EditResult<LayerId> {
+    const auto pastePicture = [&](DocumentState& s) -> EditResult<LayerId> {
         if (picture.isNull())
             return EditResult<LayerId>::failure(EditError::NoChange);
         const auto added = layer_ops::addLayer(s);
@@ -1038,7 +1180,8 @@ EditResult<LayerId> Document::paste(const ClipboardImage& picture, bool keepSele
         if (!keepSelection)
             s.selection.reset();
         return added;
-    });
+    };
+    return apply(tr("Paste"), addingLayer(pastePicture));
 }
 
 EditResult<std::vector<LayerId>> Document::pasteLayers(const ClipboardImage& picture, bool keepSelection) {
@@ -1048,26 +1191,28 @@ EditResult<std::vector<LayerId>> Document::pasteLayers(const ClipboardImage& pic
                       : EditResult<std::vector<LayerId>>::failure(pasted.error());
     }
     (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
-    return apply(tr("Paste"), [&](DocumentState& s) {
+    const auto pasteCopied = [&](DocumentState& s) {
         auto pasted = layer_ops::pasteLayers(s, picture.layers, picture.canvas);
         if (pasted && !keepSelection)
             s.selection.reset();
         return pasted;
-    });
+    };
+    return apply(tr("Paste"), addingLayer(pasteCopied));
 }
 
 EditResult<LayerId> Document::addImageLayer(TiledImage pixels, const QString& name) {
     (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
     if (pixels.size() != size())
         return EditResult<LayerId>::failure(EditError::SizeMismatch);
-    return apply(tr("Import Layer"), [&](DocumentState& s) -> EditResult<LayerId> {
+    const auto importLayer = [&](DocumentState& s) -> EditResult<LayerId> {
         const auto added = layer_ops::addLayer(s);
         LayerNode* node = s.layers.find(added.value());
         node->pixels = std::move(pixels);
         if (!name.isEmpty())
             node->props.name = name;
         return added;
-    });
+    };
+    return apply(tr("Import Layer"), addingLayer(importLayer));
 }
 
 // Whether the layer is one of a locked track's (by its top-level layer).
@@ -1082,8 +1227,25 @@ bool Document::trackLocked(LayerId id) const {
     return false;
 }
 
+bool Document::onBlock(LayerId id) const {
+    const AnimationTrack* current = m_state.animation.track();
+    if (current && current->onBlock())
+        return true;
+    return std::ranges::any_of(m_state.animation.tracks, [&](const AnimationTrack& t) {
+        return t.onBlock() && std::ranges::any_of(t.layers, [&](LayerId top) {
+                   const LayerNode* n = m_state.layers.find(top);
+                   const auto holds = [id](const auto& self, const LayerNode& node) -> bool {
+                       return node.props.id == id || std::ranges::any_of(node.children, [&](const LayerNode& c) { return self(self, c); });
+                   };
+                   return n && holds(holds, *n);
+               });
+    });
+}
+
 EditResult<TiledImage*> Document::paintTarget(LayerId id) {
     id = reachLayer(id);  // the current track's own, shown (reachLayer)
+    if (onBlock(id))
+        return EditResult<TiledImage*>::failure(EditError::InComposite);
     LayerNode* n = m_state.layers.find(id);
     if (!n)
         return EditResult<TiledImage*>::failure(EditError::NoSuchLayer);
@@ -1119,12 +1281,13 @@ void Document::setPainting(bool painting) {
 
 void Document::showStrokeBlocks(LayerId layer, int level, std::unordered_map<TileCoord, std::vector<float>, TileCoordHash> blocks,
                                 const QRect& area) {
-    m_projection.setStrokeBlocks(layer, level, std::move(blocks));
-    emit imageChanged(area.intersected(rect()));
+    m_projection.setStrokeBlocks(layer, level, std::move(blocks), styles::reachOf(m_state.layers, layer));
+    emit imageChanged(styles::reached(m_state.layers, layer, area).intersected(rect()));
 }
 
 void Document::notifyPixelsChanged(LayerId id, const QRect& rect) {
-    invalidate(rect);
+    m_projection.dropStrokeBlocks(id, rect);
+    invalidate(styles::reached(m_state.layers, id, rect));
     emit layerPixelsChanged(id);
 }
 
@@ -1140,6 +1303,8 @@ void Document::commitPixelEdit(LayerId id, const TileMap& before, const QString&
 
 EditResult<TiledImage*> Document::maskPaintTarget(LayerId id) {
     using R = EditResult<TiledImage*>;
+    if (onBlock(id))
+        return R::failure(EditError::InComposite);
     const LayerNode* n = m_state.layers.find(id);
     if (!n)
         return R::failure(EditError::NoSuchLayer);
@@ -1188,7 +1353,7 @@ void Document::notifyMaskPainted(LayerId id, const QRect& rect) {
             n->mask->writeRow(y, x0, n0, row.data());
         }
     }
-    invalidate(area);
+    invalidate(styles::reached(m_state.layers, id, area));
     emit layerPixelsChanged(id);
 }
 
@@ -1239,6 +1404,8 @@ bool Document::restoreHidden(LayerId id, const TileMap& tiles) {
 
 void Document::restoreTiles(LayerId id, const TileMap& tiles) {
     if (!m_state.layers.find(id)) {
+        // Painted inside a composite, or on the timeline with one open since: that one is opened first.
+        (void)movePlayhead([id](DocumentState& s) { return animation_ops::openTimelineOf(s, id); });
         // Painted on another frame: undo and redo go back to it. On a hidden track's frame the pixels change where they are.
         if (restoreHidden(id, tiles)) {
             emit animationChanged();
@@ -1263,7 +1430,7 @@ void Document::restoreTiles(LayerId id, const TileMap& tiles) {
         n->pixels.setTile(coord.x, coord.y, tile);
         area |= coord.pixelRect();
     }
-    invalidate(area);
+    invalidate(styles::reached(m_state.layers, id, area));
     emit layerPixelsChanged(id);
 }
 
@@ -1273,9 +1440,17 @@ const QImage& Document::displayImage(const QRect& area) {
     return layersDisplayImage(area);
 }
 
+LayerStack Document::displayLayers() const {
+    if (!m_stylesPreview)
+        return animation_ops::displayStack(m_state, m_onions);
+    DocumentState shown = m_state;
+    shown.layers = *m_stylesPreview;
+    return animation_ops::displayStack(shown, m_onions);
+}
+
 const QImage& Document::layersDisplayImage(const QRect& area) {
     if (m_onions.empty() && !m_fadedTracks)
-        return m_projection.image(m_state.layers, area);
+        return m_projection.image(shownLayers(), area);
     return m_display.image(displayLayers(), area);
 }
 
@@ -1287,6 +1462,8 @@ quint64 nodeKey(quint64 h, const LayerNode& n) {
     mix(n.props.id.value());
     mix(quint64(n.props.opacity) << 8 | quint64(n.props.visible) << 1 | quint64(n.props.clipping));
     mix(quint64(n.props.mode));
+    if (n.props.styles)
+        mix(reinterpret_cast<quintptr>(&*n.props.styles));  // shared until changed, as the tiles are
     for (const auto& [coord, tile] : n.pixels.tiles())
         mix(reinterpret_cast<quintptr>(tile.get()) ^ (quint64(quint32(coord.x)) << 32 | quint32(coord.y)));
     for (const LayerNode& c : n.children)
@@ -1394,20 +1571,54 @@ void Document::endScrub() {
 
 // Whether every shown track's frame at `beat` is in memory: in the stack, or kept by the frame store or someone using it.
 bool Document::inMemoryAt(int beat) const {
-    for (const AnimationTrack& t : m_state.animation.tracks) {
-        if (t.hidden || !t.hasFrames() || !t.showsAt(beat))
-            continue;
-        const int frame = t.frameAtBeat(beat);
-        const FrameHandle& handle = t.frames[static_cast<std::size_t>(frame)].layers;
-        if (frame != t.current && handle && !handle->inMemory())
-            return false;
+    return std::ranges::all_of(animation_ops::handlesAt(m_state, beat), [](const FrameHandle& h) { return h->inMemory(); });
+}
+
+namespace {
+
+// A frame without waiting for the disk: its layers flattened where they are in memory, else its preview, smaller than the canvas and
+// null before it is made.
+QImage quickPicture(const FrameLayers& frame, const QSize& canvas) {
+    if (!frame.inMemory())
+        return frame.previewImage();
+    const FrameLease held = frame.read();
+    std::vector<const LayerNode*> nodes;
+    for (const LayerNode& n : *held)
+        nodes.push_back(&n);
+    return Compositor::flatten(nodes, canvas).toImage();
+}
+
+// The frames a track's block shows, at the opacity `p` has, the track's: over each other first where that fades them, so they don't
+// show through one another.
+void drawBlockPreview(QPainter& p, const QRect& canvas, const std::vector<animation_ops::ShownFrame>& shown) {
+    const double whole = p.opacity();
+    const auto draw = [&](QPainter& to, double opacity) {
+        for (const animation_ops::ShownFrame& s : shown) {
+            to.setOpacity(opacity * s.opacity / AnimationTrack::kFullOpacity);
+            if (s.frame->layers)
+                to.drawImage(canvas, quickPicture(*s.frame->layers, canvas.size()));
+        }
+    };
+    if (whole >= 1.0 || shown.size() < 2) {
+        draw(p, whole);
+        return;
     }
-    return true;
+    QImage together(canvas.size(), QImage::Format_RGBA8888_Premultiplied);
+    together.fill(Qt::transparent);
+    {
+        QPainter over(&together);
+        over.setRenderHint(QPainter::SmoothPixmapTransform);
+        draw(over, 1.0);
+    }
+    p.drawImage(0, 0, together);
+}
+
 }
 
 // What the canvas shows at `beat`, from each shown track's frame there, the lowest first: its layers where they are in memory,
 // else its preview drawn at the canvas's size. A frame without either yet shows nothing. Each track is flattened on its own, so
-// a blend mode over the tracks below shows as Normal until the frames are read (research, design part 3).
+// a blend mode over the tracks below shows as Normal until the frames are read (research, design part 3); on a block, each frame it
+// shows.
 QImage Document::previewPicture(int beat) const {
     QImage out(size(), QImage::Format_RGBA8888_Premultiplied);
     Compositor::renderDisplay(LayerStack(size()), rect(), m_state.background, &out);
@@ -1419,13 +1630,14 @@ QImage Document::previewPicture(int beat) const {
         if (t.hidden || !t.hasFrames() || !t.showsAt(beat))
             continue;
         const int frame = t.frameAtBeat(beat);
-        const FrameHandle& handle = t.frames[static_cast<std::size_t>(frame)].layers;
         p.setOpacity(double(t.opacity) / AnimationTrack::kFullOpacity);  // over the tracks below, the frame's own preview as it is
-        if (frame == t.current || (handle && handle->inMemory())) {
+        if (t.frames[static_cast<std::size_t>(frame)].isBlock()) {
+            drawBlockPreview(p, rect(), animation_ops::shownAt(a, t, beat));
+        } else if (frame == t.current) {
             const animation_ops::OwnLayers own = animation_ops::ownLayers(m_state, i, frame);
             p.drawImage(0, 0, Compositor::flatten(own.nodes, size()).toImage());
-        } else if (handle) {
-            p.drawImage(rect(), handle->previewImage());
+        } else if (const FrameHandle& handle = t.frames[static_cast<std::size_t>(frame)].layers) {
+            p.drawImage(rect(), quickPicture(*handle, size()));
         }
     }
     return out;
@@ -1453,6 +1665,10 @@ EditResult<> Document::deleteTracks(const std::vector<int>& tracks) {
 
 EditResult<> Document::setTrackLabel(int track, int label) {
     return apply(tr("Track Colour"), [=](DocumentState& s) { return animation_ops::setTrackLabel(s, track, label); });
+}
+
+EditResult<> Document::setTrackColour(int track, QRgb colour) {
+    return apply(tr("Track Colour"), [=](DocumentState& s) { return animation_ops::setTrackColour(s, track, colour); });
 }
 
 EditResult<> Document::clearTrack(int track) {
@@ -1504,16 +1720,109 @@ EditResult<int> Document::duplicateFrames(const std::vector<int>& frames) {
     return apply(tr("Duplicate Frame"), [&](DocumentState& s) { return animation_ops::duplicateFrames(s, frames); });
 }
 
+EditResult<> Document::repeatFrames(const std::vector<animation_ops::FrameCell>& cells, int times) {
+    return apply(tr("Repeat Frames"), [&](DocumentState& s) { return animation_ops::repeatFrames(s, cells, times); });
+}
+
 EditResult<> Document::deleteFrames(const std::vector<int>& frames) {
     return apply(tr("Delete Frame"), [&](DocumentState& s) { return animation_ops::deleteFrames(s, frames); });
 }
 
+animation_ops::CopiedFrames Document::copyFrames(const std::vector<int>& frames) const {
+    animation_ops::CopiedFrames copied = animation_ops::copiedFrames(m_state, frames);
+    copied.document = m_serial;
+    return copied;
+}
+
 EditResult<int> Document::pasteFrames(const animation_ops::CopiedFrames& frames, int after) {
-    return apply(tr("Paste Frames"), [&](DocumentState& s) { return animation_ops::pasteFrames(s, frames, after); });
+    const bool sameCanvas = frames.document == m_serial;
+    return apply(tr("Paste Frames"), [&](DocumentState& s) { return animation_ops::pasteFrames(s, frames, after, sameCanvas); });
 }
 
 EditResult<> Document::keepOnlyCurrentFrame() {
     return apply(tr("Keep Only This Frame"), [](DocumentState& s) { return animation_ops::keepOnly(s); });
+}
+
+EditResult<> Document::openComposite(int id, int beat) {
+    return movePlayhead([=](DocumentState& s) { return animation_ops::openComposite(s, id, beat); });
+}
+
+EditResult<> Document::closeComposite() {
+    return movePlayhead([](DocumentState& s) { return animation_ops::closeComposite(s); });
+}
+
+EditResult<int> Document::makeComposite(const std::vector<animation_ops::FrameCell>& cells, const QString& name) {
+    return apply(tr("To Composite"), [&](DocumentState& s) { return animation_ops::makeComposite(s, cells, name); });
+}
+
+EditResult<int> Document::newComposite() {
+    return apply(tr("New Composite"), [](DocumentState& s) { return animation_ops::newComposite(s); });
+}
+
+EditResult<int> Document::placeComposite(int id, int track, int at) {
+    return apply(tr("Place Composite"), [=](DocumentState& s) { return animation_ops::placeComposite(s, id, track, at); });
+}
+
+EditResult<int> Document::placeComposites(const std::vector<int>& ids, int track, int at) {
+    return apply(ids.size() == 1 ? tr("Place Composite") : tr("Place Composites"),
+                 [&](DocumentState& s) { return animation_ops::placeComposites(s, ids, track, at); });
+}
+
+EditResult<int> Document::pasteCompositesAt(const animation_ops::CopiedComposites& copied, int track, int at) {
+    return apply(tr("Paste Composites"), [&](DocumentState& s) -> EditResult<int> {
+        animation_ops::ensureFrames(s);  // a picture's drawing becomes the frame they follow
+        std::vector<int> ids;
+        for (const CompositeHandle& c : copied.composites) {
+            if (copied.document == m_serial && s.animation.composite(c->id)) {
+                ids.push_back(c->id);
+                continue;
+            }
+            const EditResult<int> added = animation_ops::adoptComposite(s, *c, copied.canvas);
+            if (!added)
+                return added;
+            ids.push_back(added.value());
+        }
+        return animation_ops::placeComposites(s, ids, track, at);
+    });
+}
+
+EditResult<> Document::repeatComposite(int track, int block, int times) {
+    return apply(tr("Repeat Composite"), [=](DocumentState& s) { return animation_ops::repeatComposite(s, track, block, times); });
+}
+
+EditResult<> Document::breakApart(int track, int block) {
+    return apply(tr("Break Apart"), [=](DocumentState& s) { return animation_ops::breakApart(s, track, block); });
+}
+
+EditResult<> Document::renameComposite(int id, const QString& name) {
+    return apply(tr("Rename Composite"), [&](DocumentState& s) { return animation_ops::renameComposite(s, id, name); });
+}
+
+EditResult<> Document::labelComposites(const std::vector<int>& ids, int label) {
+    return apply(tr("Composite Colour"), [&](DocumentState& s) { return animation_ops::labelComposites(s, ids, label); });
+}
+
+EditResult<> Document::colourComposites(const std::vector<int>& ids, QRgb colour) {
+    return apply(tr("Composite Colour"), [&](DocumentState& s) { return animation_ops::colourComposites(s, ids, colour); });
+}
+
+animation_ops::CopiedComposites Document::copyComposites(const std::vector<int>& ids) const {
+    animation_ops::CopiedComposites copied = animation_ops::copiedComposites(m_state, ids);
+    copied.document = m_serial;
+    return copied;
+}
+
+EditResult<> Document::deleteComposites(const std::vector<int>& ids) {
+    return apply(tr("Delete Composites"), [&](DocumentState& s) { return animation_ops::deleteComposites(s, ids); });
+}
+
+EditResult<std::vector<int>> Document::duplicateComposites(const std::vector<int>& ids) {
+    return apply(tr("Duplicate Composites"),
+                 [&](DocumentState& s) { return animation_ops::pasteComposites(s, animation_ops::copiedComposites(s, ids)); });
+}
+
+EditResult<std::vector<int>> Document::pasteComposites(const animation_ops::CopiedComposites& copied) {
+    return apply(tr("Paste Composites"), [&](DocumentState& s) { return animation_ops::pasteComposites(s, copied); });
 }
 
 EditResult<> Document::changeHold(const std::vector<int>& frames, int delta) {
@@ -1610,17 +1919,30 @@ QImage Document::cellThumbnail(int track, int frame, int height) const {
     return cellThumbnailMaker(track, frame, height)();
 }
 
+std::function<QImage()> Document::compositeThumbnailMaker(const CompositeHandle& composite, int beat, int height) const {
+    return [composite, beat, height, canvas = size(), paper = m_state.background.paperColor()] {
+        std::vector<LayerNode> shown = animation_ops::shownLayers(animation_ops::shownInside(*composite, beat));
+        std::erase_if(shown, [](const LayerNode& n) { return !n.props.visible; });
+        return layerThumbnails(shown, canvas, thumbnailSide(canvas, height), height, paper);
+    };
+}
+
 std::function<QImage()> Document::cellThumbnailMaker(int track, int frame, int height) const {
     const QSize canvas = size();
-    const int maxSide = std::max(1, height * std::max(canvas.width(), canvas.height()) / std::max(1, canvas.height()));
+    const int maxSide = thumbnailSide(canvas, height);
     // A frame away from the playhead is made from its preview where it has one, else read on the thread that makes the
     // thumbnail, so the window never waits for the frame store to read one back.
     const Animation& a = m_state.animation;
     FrameHandle away;
     if (track >= 0 && track < a.trackCount()) {
         const AnimationTrack& t = a.tracks[static_cast<std::size_t>(track)];
-        if (frame >= 0 && frame < t.frameCount() && frame != t.current)
-            away = t.frames[static_cast<std::size_t>(frame)].layers;
+        if (frame >= 0 && frame < t.frameCount()) {
+            // A block's is its composite's first picture, wherever the playhead is in it: the same for every repeat.
+            if (const CompositeHandle composite = a.composite(t.frames[static_cast<std::size_t>(frame)].composite))
+                return compositeThumbnailMaker(composite, 0, height);
+            if (frame != t.current)
+                away = t.frames[static_cast<std::size_t>(frame)].layers;
+        }
     }
     std::vector<LayerNode> nodes;
     const auto take = [](std::vector<LayerNode>& out, const LayerNode& n) {

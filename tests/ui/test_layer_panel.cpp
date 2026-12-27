@@ -2,6 +2,7 @@
 #include "core/document/Document.h"
 #include "core/selection/SelectionOps.h"
 #include "ui/Components.h"
+#include "ui/PanelCard.h"
 #include "ui/Theme.h"
 #include "ui/panels/LayerPanel.h"
 #include "ui/panels/LayerTreeModel.h"
@@ -14,13 +15,16 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCursor>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QIcon>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QPixmap>
 #include <QScrollBar>
 #include <QTemporaryDir>
@@ -895,6 +899,13 @@ struct ListDrag {
                           modifiers);
         QCoreApplication::sendEvent(view->viewport(), &event);
     }
+    // Moved with nothing pressed: the pen above the tablet, or the mouse's button up.
+    void hover(const QPoint& at, bool withPen) {
+        const QPointF global = view->viewport()->mapToGlobal(at);
+        QTabletEvent tablet(QEvent::TabletMove, &stylus, QPointF(at), global, 0.0, 0, 0, 0, 0, 0, modifiers, Qt::NoButton, Qt::NoButton);
+        QMouseEvent moved(QEvent::MouseMove, QPointF(at), global, Qt::NoButton, Qt::NoButton, modifiers);
+        QCoreApplication::sendEvent(view->viewport(), withPen ? static_cast<QEvent*>(&tablet) : &moved);
+    }
     // From one point to another in small steps, as a hand moves: the pen's own events, or the mouse's.
     // A tap (from == to) wobbles by a pixel or two on the way, as a pen in the hand does.
     void drag(const QPoint& from, const QPoint& to, bool withPen) {
@@ -1291,8 +1302,9 @@ int differing(const QImage& a, const QImage& b, const QRect& region) {
 
 }
 
-// Feedback: "Add both back": while rows are dragged, a picture of them follows the pointer, with the pen and the mouse alike.
-TEST(LayerPanel, DragPictureFollowsPointer) {
+// Dragged below the rows, a layer goes to the bottom of the list, and no picture of it follows the pointer, with the pen and the mouse
+// alike.
+TEST(LayerPanel, NoPictureFollowsPointer) {
     for (const bool withPen : {true, false}) {
         Sample s;
         LayerPanel panel;
@@ -1305,7 +1317,7 @@ TEST(LayerPanel, DragPictureFollowsPointer) {
         s.doc.setCurrentLayer(s.top);
         QCoreApplication::processEvents();
         QWidget* viewport = list.view->viewport();
-        // Room below the rows for the picture: at a smaller UI size text doesn't shrink quite in step, so the panel is made
+        // Room below the rows for the pointer: at a smaller UI size text doesn't shrink quite in step, so the panel is made
         // taller there until the room is as at 100 %.
         if (const int room = viewport->height() - list.view->visualRect(list.model->indexOf(s.bottom)).bottom(); room <= test::px(120)) {
             panel.resize(panel.width(), panel.height() + test::px(120) + 1 - room);
@@ -1313,7 +1325,7 @@ TEST(LayerPanel, DragPictureFollowsPointer) {
         }
         const QImage still = viewport->grab().toImage();
 
-        // Below the rows, where the list is empty: the row's picture there, and moved down with the pointer.
+        // Below the rows, where the list is empty: it stays so, wherever the pointer is.
         const int rowsEnd = list.view->visualRect(list.model->indexOf(s.bottom)).bottom();
         ASSERT_GT(viewport->height() - rowsEnd, test::px(120)) << "room below the rows";
         const QPoint from = list.onRow(s.top), below(from.x(), rowsEnd + test::px(40)), further = below + QPoint(0, test::px(40));
@@ -1327,21 +1339,15 @@ TEST(LayerPanel, DragPictureFollowsPointer) {
         const QImage first = viewport->grab().toImage();
         const QRect atBelow(QPoint(test::px(20), below.y() - test::px(6)), QPoint(test::px(200), below.y() + test::px(6))),
             atFurther = atBelow.translated(0, test::px(40));
-        EXPECT_GT(differing(still, first, atBelow), test::pxArea(200)) << "the picture under the pointer, " << (withPen ? "pen" : "mouse");
-        EXPECT_LT(differing(still, first, atFurther), test::pxArea(20)) << "and not yet further down";
-        if (withPen) {
-            EXPECT_TRUE(test::saveScreenshot(panel.grab(), QStringLiteral("layer_list_drag_picture")));
-        }
+        EXPECT_EQ(differing(still, first, atBelow), 0) << (withPen ? "pen" : "mouse");
         move(further);
         const QImage second = viewport->grab().toImage();
-        EXPECT_GT(differing(still, second, atFurther), test::pxArea(200)) << "it follows the pointer";
-        EXPECT_LT(differing(still, second, atBelow.adjusted(0, -test::px(16), 0, -test::px(16))), test::pxArea(20))
-            << "and leaves where it was";
+        EXPECT_EQ(differing(still, second, atFurther), 0) << (withPen ? "pen" : "mouse");
         withPen ? list.pen(QEvent::TabletRelease, further) : list.mouse(QEvent::MouseButtonRelease, further);
         QCoreApplication::processEvents();
         EXPECT_EQ(s.children(kNoLayer), (Ids{s.top, s.bottom, s.folder})) << "below the rows: the bottom of the list";
         EXPECT_EQ(s.steps(), 1);
-        EXPECT_EQ(differing(still, viewport->grab().toImage(), atFurther), 0) << "no picture once dropped";
+        EXPECT_EQ(differing(still, viewport->grab().toImage(), atFurther), 0) << "nor once dropped";
     }
 }
 
@@ -1450,13 +1456,13 @@ TEST(LayerPanel, ClippedLayerShowsRedBar) {
     EXPECT_TRUE(test::saveScreenshot(panel.grab(), QStringLiteral("layer_panel_clipped")));
 }
 
-TEST(LayerPanel, MultiSelectLeavesFourButtons) {
+TEST(LayerPanel, MultiSelectLeavesFiveButtons) {
     Sample s;
     LayerPanel panel;
     panel.setDocument(&s.doc);
     auto* model = panel.findChild<LayerTreeModel*>();
     const auto enabled = [&panel](const char* name) { return child<QToolButton>(panel, name)->isEnabled(); };
-    const char* const oneLayerOnly[] = {"newLayerButton", "newFolderButton", "mergeDownButton", "newMaskButton", "applyMaskButton"};
+    const char* const oneLayerOnly[] = {"newLayerButton", "mergeDownButton", "newMaskButton", "applyMaskButton"};
 
     EXPECT_TRUE(enabled("clearLayerButton"));
     EXPECT_TRUE(enabled("deleteButton"));
@@ -1468,6 +1474,7 @@ TEST(LayerPanel, MultiSelectLeavesFourButtons) {
     EXPECT_TRUE(enabled("deleteButton"));
     EXPECT_TRUE(enabled("mergeLayersButton"));
     EXPECT_TRUE(enabled("duplicateButton"));
+    EXPECT_TRUE(enabled("newFolderButton"));
     for (const char* name : oneLayerOnly)
         EXPECT_FALSE(enabled(name)) << name;
     EXPECT_FALSE(child<QComboBox>(panel, "blendModeCombo")->isEnabled());
@@ -1520,6 +1527,35 @@ TEST(LayerPanel, DuplicateCopiesEveryChosen) {
     EXPECT_EQ(s.doc.currentLayerId(), rootIds[4]);
     Sample::must(s.doc.undo());
     EXPECT_EQ(s.children(kNoLayer).size(), 3u);
+}
+
+// New Layer Folder with several layers chosen puts them in the new folder, which is then the one row chosen, open to show them. With one
+// layer chosen the folder is empty.
+TEST(LayerPanel, FolderButtonTakesChosen) {
+    test::applyTheme();
+    Sample s;
+    LayerPanel panel;
+    panel.resize(test::px(236), test::px(560));
+    panel.setDocument(&s.doc);
+    panel.show();
+    auto* model = panel.findChild<LayerTreeModel*>();
+    selectRows(panel, *model, {s.bottom, s.top, s.inner2});
+    EXPECT_TRUE(test::saveScreenshot(panel.grab(), QStringLiteral("layer_panel_folder_before")));
+    child<QToolButton>(panel, "newFolderButton")->click();
+    const LayerId made = s.doc.currentLayerId();
+    ASSERT_TRUE(s.doc.currentLayer()->isFolder());
+    EXPECT_EQ(s.children(made), (Ids{s.bottom, s.inner2, s.top}));
+    EXPECT_EQ(s.children(kNoLayer), (Ids{s.folder, made}));
+    EXPECT_EQ(s.steps(), 1);
+    EXPECT_EQ(panel.selectedLayers(), Ids{made});
+    EXPECT_TRUE(child<QTreeView>(panel, "layerTree")->isExpanded(model->indexOf(made)));
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(test::saveScreenshot(panel.grab(), QStringLiteral("layer_panel_folder_after")));
+
+    child<QToolButton>(panel, "newFolderButton")->click();
+    ASSERT_TRUE(s.doc.currentLayer()->isFolder());
+    EXPECT_NE(s.doc.currentLayerId(), made);
+    EXPECT_TRUE(s.doc.currentLayer()->children.empty());
 }
 
 TEST(LayerPanel, ButtonsActOnAllInOneStep) {
@@ -1784,19 +1820,15 @@ TEST(LayerPanel, SavesAScreenshotOfASampleDocument) {
     EXPECT_TRUE(test::saveScreenshot(shot, QStringLiteral("layer_panel")));
 }
 
-// The Layer Effect is a greyed placeholder until layer styles replace it: it opens nothing and says so in its tip.
-TEST(LayerPanelEffect, TheLayerEffectIsAGreyedPlaceholder) {
+// The greyed Layer Effect row is gone, now that layer styles are here, and what it once held stays out of reach.
+TEST(LayerPanelEffect, NoLayerEffectRow) {
     Sample s;
     LayerPanel panel;
     panel.setDocument(&s.doc);
     panel.resize(test::px(260), test::px(600));
     panel.show();
     QCoreApplication::processEvents();
-    auto* effect = child<QToolButton>(panel, "layerEffectExpander");
-    EXPECT_TRUE(effect->isVisible());
-    EXPECT_FALSE(effect->isEnabled());
-    EXPECT_FALSE(effect->isCheckable());
-    EXPECT_EQ(effect->toolTip(), QStringLiteral("TODO: Implement"));
+    EXPECT_EQ(panel.findChild<QWidget*>(QStringLiteral("layerEffectExpander")), nullptr);
     EXPECT_EQ(panel.findChild<QWidget*>(QStringLiteral("paperList")), nullptr) << "nothing of the paper texture is left to reach";
     EXPECT_EQ(panel.findChild<QWidget*>(QStringLiteral("paperIntensityBar")), nullptr);
 }
@@ -1881,7 +1913,7 @@ TEST(LayerPanel, DragBelowRowsDrawsNoFrame) {
     QCoreApplication::processEvents();
     const QImage dragging = viewport->grab().toImage();
     EXPECT_TRUE(test::saveScreenshot(viewport->grab(), QStringLiteral("layer_drag_below_rows")));
-    // The list's edges, clear of the rows and of the picture following the pointer.
+    // The list's edges, clear of the rows and of the drop bar.
     const int clear = below.y() + test::px(80);
     const int w = viewport->width(), h = viewport->height();
     EXPECT_EQ(differing(still, dragging, QRect(0, h - 2, w, 2)), 0) << "the bottom edge";
@@ -2267,7 +2299,7 @@ bool fadedTo15(const QImage& shot, const QRect& row, const QPoint& at, const QCo
         return qRgba(channel(qRed(under), qRed(opaque)), channel(qGreen(under), qGreen(opaque)), channel(qBlue(under), qBlue(opaque)),
                      channel(qAlpha(under), qAlpha(opaque)));
     };
-    const auto near = [](QRgb a, QRgb b) {
+    const auto closeTo = [](QRgb a, QRgb b) {
         return std::abs(qRed(a) - qRed(b)) <= kTolerance && std::abs(qGreen(a) - qGreen(b)) <= kTolerance &&
                std::abs(qBlue(a) - qBlue(b)) <= kTolerance && std::abs(qAlpha(a) - qAlpha(b)) <= kTolerance;
     };
@@ -2275,7 +2307,7 @@ bool fadedTo15(const QImage& shot, const QRect& row, const QPoint& at, const QCo
     const QRgb square = over(fill, Theme::color(Theme::Token::Base).rgb(), kHiddenOpacity);  // the thumbnail's square, under the canvas
     const QRgb onLight = over(over(square, Theme::kCheckerLight, kHiddenOpacity), paint.rgb(), kHiddenOpacity);
     const QRgb onDark = over(over(square, Theme::kCheckerDark, kHiddenOpacity), paint.rgb(), kHiddenOpacity);
-    const bool faded = near(drawn, onLight) || near(drawn, onDark);
+    const bool faded = closeTo(drawn, onLight) || closeTo(drawn, onDark);
     EXPECT_TRUE(faded) << std::hex << drawn << " is neither " << onLight << " nor " << onDark;
     return faded;
 }
@@ -2923,6 +2955,105 @@ TEST(LayerPanel, ClicksLandWhileScrolled) {
     EXPECT_EQ(sideways->value(), scrolled) << "and leaves the list where it was scrolled";
 }
 
+// A Pass Through folder with styles is drawn as Normal, and its Blend Mode's tip says so while it has them.
+TEST(LayerPanel, StyledPassThroughSaysNormal) {
+    test::applyTheme();
+    Sample s;
+    LayerPanel panel;
+    panel.setDocument(&s.doc);
+    s.doc.setCurrentLayer(s.folder);
+    LayerProps props = s.doc.layer(s.folder)->props;
+    props.mode = BlendMode::PassThrough;
+    LayerStyles styles;
+    styles.stroke.on = true;
+    props.styles = styles;
+    Sample::must(s.doc.setLayerProps(s.folder, props));
+    auto* modes = child<QComboBox>(panel, "blendModeCombo");
+    ASSERT_TRUE(modes);
+    EXPECT_TRUE(modes->toolTip().contains(QStringLiteral("Drawn as Normal while the folder has layer styles")));
+    panel.resize(test::px(205), test::px(355));
+    panel.show();
+    QCoreApplication::processEvents();  // the panel's activation would hide the tip
+    QToolTip::showText(modes->mapToGlobal(modes->rect().bottomLeft()), modes->toolTip(), modes);
+    QCoreApplication::processEvents();
+    bool shot = false;
+    for (QWidget* top : QApplication::topLevelWidgets())
+        if (top->isVisible() && top->objectName() == QLatin1String("qtooltip_label"))
+            shot = test::saveScreenshot(top->grab(), QStringLiteral("styles_pass_through_tip"));
+    EXPECT_TRUE(shot);
+    QToolTip::hideText();
+    props.styles = {};
+    Sample::must(s.doc.setLayerProps(s.folder, props));
+    EXPECT_TRUE(modes->toolTip().isEmpty());
+}
+
+// The fx mark is on the row of a layer whose styles show, also deep in folders and scrolled: a click on it makes the row current and asks
+// for the dialog, with Shift or Ctrl held it chooses rows as the rest of the row does, and a long name ends before it.
+TEST(LayerPanel, FxMarkOpensStyles) {
+    Nested n(4);
+    const LayerId layer = n.rows.back();
+    LayerProps named = n.doc.layer(layer)->props;
+    named.name = QStringLiteral("A name far too long to fit");
+    Sample::must(n.doc.setLayerProps(layer, named));
+    NestedPanel panel(n.doc);
+    ASSERT_TRUE(panel.view && panel.model);
+    ListDrag list{panel.view, panel.model};
+    QScrollBar* sideways = panel.view->horizontalScrollBar();
+    int asked = 0;
+    QObject::connect(&panel.panel, &LayerPanel::stylesAsked, [&] { ++asked; });
+    const auto click = [&](const QPoint& at, Qt::KeyboardModifiers held = Qt::NoModifier) {
+        list.modifiers = held;
+        list.mouse(QEvent::MouseButtonPress, at);
+        list.mouse(QEvent::MouseButtonRelease, at);
+        QCoreApplication::processEvents();
+    };
+    // The mark's middle: 8 px in from the row's right edge, 20 px wide, on the name's line.
+    const auto markOf = [&](LayerId id) {
+        const QRect box = panel.box(id);
+        return QPoint(box.right() + 1 - test::px(8) - test::px(10), box.center().y() - test::px(9));
+    };
+    for (const bool scrolled : {false, true}) {
+        SCOPED_TRACE(scrolled);
+        LayerProps props = n.doc.layer(layer)->props;
+        props.styles = {};
+        (void)n.doc.setLayerProps(layer, props);
+        sideways->setValue(scrolled ? sideways->maximum() : 0);
+        n.doc.setCurrentLayer(n.bottom);
+        QCoreApplication::processEvents();
+        asked = 0;
+        click(markOf(layer));
+        EXPECT_EQ(asked, 0) << "no styles, no mark";
+
+        LayerStyles styles;
+        styles.stroke.on = true;
+        props.styles = styles;
+        Sample::must(n.doc.setLayerProps(layer, props));
+        n.doc.setCurrentLayer(n.bottom);
+        sideways->setValue(scrolled ? sideways->maximum() : 0);
+        QCoreApplication::processEvents();
+        for (const Qt::KeyboardModifiers held : {Qt::KeyboardModifiers(Qt::ShiftModifier), Qt::KeyboardModifiers(Qt::ControlModifier)})
+            click(markOf(layer), held);
+        EXPECT_EQ(asked, 0);
+        n.doc.setCurrentLayer(n.bottom);
+        QCoreApplication::processEvents();
+        click(markOf(layer));
+        EXPECT_EQ(asked, 1);
+        EXPECT_EQ(n.doc.currentLayerId(), layer);
+        EXPECT_TRUE(test::saveScreenshot(panel.panel.grab(), QStringLiteral("layer_fx_mark_nested_%1").arg(scrolled)));
+
+        // The mark, with the gap before it, looks the same after a short name: none of the long one is under it.
+        const QRect mark(markOf(layer) - QPoint(test::px(13), test::px(8)), QSize(test::px(22), test::px(16)));
+        const QImage afterLong = panel.shot().copy(mark);
+        LayerProps renamed = n.doc.layer(layer)->props;
+        renamed.name = QStringLiteral("A");
+        Sample::must(n.doc.setLayerProps(layer, renamed));
+        QCoreApplication::processEvents();
+        EXPECT_EQ(panel.shot().copy(mark), afterLong);
+        renamed.name = named.name;
+        Sample::must(n.doc.setLayerProps(layer, renamed));
+    }
+}
+
 namespace {
 
 // root (bottom → top): bottom, `empty` folder, `full` folder [inside, `nested` folder [deep]], top.
@@ -3135,7 +3266,8 @@ struct WindowPen {
                            QInputDevice::Capability::Position | QInputDevice::Capability::Pressure,
                            1,
                            3};
-    std::vector<std::pair<QEvent::Type, QPoint>> waiting;  // the platform's mouse events not yet sent
+    std::vector<std::pair<QEvent::Type, QPoint>> waiting = {};  // the platform's mouse events not yet sent
+    int steps = 16;  // of a drag
 
     void mouse(QEvent::Type type, const QPoint& at) {
         const QPointF local = view->viewport()->mapTo(view->window(), QPointF(at));
@@ -3170,7 +3302,6 @@ struct WindowPen {
     }
     // From one point to another in small steps, as a hand moves, calling `during` after each step.
     void drag(const QPoint& from, const QPoint& to, const std::function<void()>& during = {}) {
-        const int steps = 16;
         send(QEvent::TabletPress, from);
         for (int i = 1; i <= steps; ++i) {
             send(QEvent::TabletMove, from + (to - from) * i / steps);
@@ -3228,6 +3359,693 @@ TEST(LayerPanel, PenDragSelectsOnlyItsRow) {
         EXPECT_EQ((c.down ? top.front() : top.back()).props.id, moved) << how << (c.down ? ": at the bottom" : ": at the top");
         EXPECT_EQ(f.doc.undoStack()->count(), 1) << how << ": one move";
       }
+}
+
+namespace {
+
+// A sample's layers dragged from the list onto the panel's buttons.
+struct ButtonDrag {
+    Sample s;
+    std::unique_ptr<PanelCard> card;  // the panel's, as in its dock: what it draws on
+    LayerPanel panel;
+    ListDrag list;
+    QStringList refused;
+
+    ButtonDrag() : list{nullptr, nullptr} {
+        test::applyTheme();
+        panel.setDocument(&s.doc);
+        card = std::make_unique<PanelCard>(QStringLiteral("Layers"), &panel);
+        card->resize(QSize(test::px(236), test::px(560)) + card->chrome());
+        card->show();
+        QCoreApplication::processEvents();
+        list.view = child<QTreeView>(panel, "layerTree");
+        list.model = panel.findChild<LayerTreeModel*>();
+        list.asTheAppDoes = true;
+        QObject::connect(&panel, &LayerPanel::editRefused, &panel, [this](const QString& m) { refused << m; });
+    }
+    QToolButton* button(const char* name) { return child<QToolButton>(panel, name); }
+    QPoint on(const char* name) {
+        const QWidget* w = child<QWidget>(panel, name);
+        return list.view->viewport()->mapFrom(&panel, w->mapTo(&panel, w->rect().center()));
+    }
+    void choose(std::initializer_list<LayerId> ids) {
+        selectRows(panel, *list.model, ids);
+        s.doc.undoStack()->clear();
+        QCoreApplication::processEvents();
+    }
+    QImage shot() { return card->grab().toImage(); }
+    // With nothing hovered, as before a drag.
+    QImage stillShot() {
+        const QWidget* viewport = list.view->viewport();
+        hoverAt(list.view->viewport(), QPoint(viewport->width() / 2, viewport->height() - 1));
+        QCoreApplication::processEvents();
+        return shot();
+    }
+    // A place in the list's viewport, in shot().
+    QRect inShot(const QRect& r) { return {list.view->viewport()->mapTo(card.get(), r.topLeft()), r.size()}; }
+    // The row's box in shot(), moved in by 16 px for each folder it is inside.
+    QRect box(LayerId id) {
+        return inShot(list.view->visualRect(list.model->indexOf(id)).adjusted(depthOf(*list.model, id) * test::px(16), 0, 0, 0));
+    }
+    // A grab leaves the cursor out: drawn in with its hot spot at `at`.
+    bool save(const QPoint& at, const QString& name) {
+        QPixmap picture = card->grab();
+        const QCursor cursor = list.view->viewport()->cursor();
+        QPainter(&picture).drawPixmap(inShot(QRect(at, QSize(1, 1))).topLeft() - cursor.hotSpot(), cursor.pixmap());
+        return test::saveScreenshot(picture, name);
+    }
+    // Pressed on the row and moved to `to`, not let go.
+    void hold(LayerId row, const QPoint& to, bool withPen) {
+        const QPoint from = list.onRow(row);
+        withPen ? list.pen(QEvent::TabletPress, from) : list.mouse(QEvent::MouseButtonPress, from);
+        moveOn(from, to, withPen);
+    }
+    void moveOn(const QPoint& from, const QPoint& to, bool withPen) {
+        const int steps = 12;
+        for (int i = 1; i <= steps; ++i) {
+            const QPoint at = from + (to - from) * i / steps;
+            withPen ? list.pen(QEvent::TabletMove, at) : list.mouse(QEvent::MouseMove, at);
+        }
+    }
+    void release(const QPoint& at, bool withPen) {
+        withPen ? list.pen(QEvent::TabletRelease, at) : list.mouse(QEvent::MouseButtonRelease, at);
+        QCoreApplication::processEvents();
+    }
+};
+
+// Each channel within `within` of the other colour's.
+bool nearly(const QColor& a, const QColor& b, int within) {
+    return std::abs(a.red() - b.red()) <= within && std::abs(a.green() - b.green()) <= within && std::abs(a.blue() - b.blue()) <= within;
+}
+
+// `share` of `over` on `under`.
+QColor mixed(const QColor& over, const QColor& under, double share) {
+    const auto mix = [share](int a, int b) { return int(std::lround(a * share + b * (1.0 - share))); };
+    return {mix(over.red(), under.red()), mix(over.green(), under.green()), mix(over.blue(), under.blue())};
+}
+
+constexpr int kRounding = 2;  // of 255: two blends' rounding
+
+// The part of `region` drawn in the drop bar's colour, its smoothed edges left out.
+QRect ringColoured(const QImage& shot, const QRect& region) {
+    constexpr int kSolid = 24;  // of 255, clear of a chosen row's blue
+    QRect found;
+    for (int y = region.top(); y <= region.bottom(); ++y)
+        for (int x = region.left(); x <= region.right(); ++x)
+            if (nearly(shot.pixelColor(x, y), Theme::color(Theme::Token::FocusRing), kSolid))
+                found |= QRect(x, y, 1, 1);
+    return found;
+}
+
+}
+
+// The dragged rows stay in their places, chosen, at half strength over the card; the other rows are as they were.
+TEST(LayerPanel, DraggedRowsHalfStrength) {
+    for (const bool withPen : {false, true}) {
+        SCOPED_TRACE(withPen ? "pen" : "mouse");
+        ButtonDrag d;
+        Sample& s = d.s;
+        d.choose({s.bottom, s.top});
+        const QImage still = d.shot();
+        const QPoint bin = d.on("deleteButton");
+        d.hold(s.top, bin, withPen);
+        const QImage dragging = d.shot();
+        for (const LayerId id : {s.top, s.bottom}) {
+            const QRect box = d.box(id);
+            int off = 0;
+            for (int y = box.top(); y <= box.bottom(); ++y)
+                for (int x = box.left(); x <= box.right(); ++x)
+                    off += !nearly(dragging.pixelColor(x, y), mixed(still.pixelColor(x, y), Theme::color(Theme::Token::Surface), 0.5),
+                                   kRounding);
+            EXPECT_EQ(off, 0) << (id == s.top ? "the top row" : "the bottom row");
+        }
+        for (const LayerId id : {s.folder, s.inner1, s.inner2})
+            EXPECT_EQ(differing(still, dragging, d.box(id)), 0);
+        EXPECT_EQ(d.panel.selectedLayers().size(), 2u);
+        if (!withPen) {
+            EXPECT_TRUE(d.save(bin, QStringLiteral("layer_drag_onto_button")));
+        }
+        d.release(QPoint(-test::px(200), bin.y()), withPen);
+    }
+}
+
+// However a drag ends, the rows, the cursor and the buttons are as before it, nothing moves, and the next drag is a drag.
+TEST(LayerPanel, EveryEndPutsTheListBack) {
+    Document other{QSize(64, 48), Qt::white};
+    const QPoint away(-test::px(200), test::px(20));
+    struct End {
+        const char* how;
+        std::function<void(ButtonDrag&, bool withPen)> end;
+    };
+    const End ends[] = {
+        {"let go outside", [&](ButtonDrag& d, bool withPen) { d.release(away, withPen); }},
+        {"Escape",
+         [](ButtonDrag& d, bool) {
+             QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+             QCoreApplication::sendEvent(d.list.view, &escape);
+         }},
+        {"its release lost, then a move", [](ButtonDrag& d, bool withPen) { d.list.hover(d.list.onRow(d.s.folder), withPen); }},
+        {"its release lost, then a press",
+         [](ButtonDrag& d, bool withPen) {
+             const QPoint at = d.list.onRow(d.s.top);
+             withPen ? d.list.pen(QEvent::TabletPress, at) : d.list.mouse(QEvent::MouseButtonPress, at);
+         }},
+        {"the panel hidden",
+         [](ButtonDrag& d, bool) {
+             d.card->hide();
+             d.card->show();
+         }},
+        {"the list greyed",
+         [](ButtonDrag& d, bool) {
+             d.panel.setFramesSelected(true);
+             d.panel.setFramesSelected(false);
+         }},
+        {"another canvas",
+         [&](ButtonDrag& d, bool) {
+             d.panel.setDocument(&other);
+             EXPECT_EQ(d.list.view->viewport()->cursor().shape(), Qt::ArrowCursor);
+             d.panel.setDocument(&d.s.doc);
+             d.choose({d.s.bottom, d.s.top});
+         }},
+    };
+    for (const bool withPen : {false, true})
+        for (const End& e : ends) {
+            SCOPED_TRACE(std::string(withPen ? "pen, " : "mouse, ") + e.how);
+            ButtonDrag d;
+            Sample& s = d.s;
+            const QWidget* viewport = d.list.view->viewport();
+            d.choose({s.bottom, s.top});
+            const QImage still = d.stillShot();
+            const Ids order = s.children(kNoLayer);
+            d.hold(s.top, d.list.onRow(s.inner1), withPen);
+            ASSERT_EQ(viewport->cursor().shape(), Qt::BitmapCursor);
+            if (withPen) {  // some desktops move the mouse with the pen, its button up
+                d.list.hover(d.list.onRow(s.inner1), false);
+                EXPECT_EQ(viewport->cursor().shape(), Qt::BitmapCursor);
+            }
+            e.end(d, withPen);
+            EXPECT_EQ(viewport->cursor().shape(), Qt::ArrowCursor);
+            EXPECT_EQ(differing(still, d.stillShot(), still.rect()), 0);
+            EXPECT_EQ(d.button("deleteButton")->property("drop").toString(), QString());
+            EXPECT_EQ(s.children(kNoLayer), order);
+            EXPECT_EQ(s.steps(), 0);
+
+            d.hold(s.top, d.on("newLayerButton"), withPen);
+            EXPECT_EQ(viewport->cursor().shape(), Qt::BitmapCursor);
+            d.release(d.on("newLayerButton"), withPen);
+            EXPECT_EQ(s.steps(), 1);
+        }
+}
+
+// Another window comes to the front with the button or the pen still down (Alt+Tab, another program's message): the drag ends there, and
+// the moves and the release that may still come do nothing.
+TEST(LayerPanel, LeavingTheWindowEndsDrag) {
+    for (const bool withPen : {false, true}) {
+        SCOPED_TRACE(withPen ? "pen" : "mouse");
+        ButtonDrag d;
+        Sample& s = d.s;
+        const QWidget* viewport = d.list.view->viewport();
+        QWidget elsewhere;
+        elsewhere.show();
+        d.card->activateWindow();
+        QCoreApplication::processEvents();
+        ASSERT_TRUE(d.card->isActiveWindow());
+        d.choose({s.bottom, s.top});
+        const Ids order = s.children(kNoLayer);
+        d.hold(s.top, d.list.onRow(s.inner1), withPen);
+        ASSERT_EQ(viewport->cursor().shape(), Qt::BitmapCursor);
+
+        elsewhere.activateWindow();
+        QCoreApplication::processEvents();
+        ASSERT_FALSE(d.card->isActiveWindow());
+        EXPECT_EQ(viewport->cursor().shape(), Qt::ArrowCursor);
+        EXPECT_EQ(d.button("deleteButton")->property("drop").toString(), QString());
+        d.moveOn(d.list.onRow(s.inner1), d.list.onRow(s.folder), withPen);
+        EXPECT_EQ(viewport->cursor().shape(), Qt::ArrowCursor) << "moved on, still pressed";
+        d.release(d.list.onRow(s.folder), withPen);
+        EXPECT_EQ(s.children(kNoLayer), order);
+        EXPECT_EQ(s.steps(), 0);
+
+        d.card->activateWindow();
+        QCoreApplication::processEvents();
+        d.hold(s.top, d.on("newLayerButton"), withPen);
+        EXPECT_EQ(viewport->cursor().shape(), Qt::BitmapCursor) << "the next drag";
+        d.release(d.on("newLayerButton"), withPen);
+        EXPECT_EQ(s.steps(), 1);
+    }
+}
+
+// The cursor of a drag: an arrow with a file, its hot spot the arrow's point, drawn for the screen's own scale. The same for one layer
+// and several, over the list and over the buttons.
+TEST(LayerPanel, DragCursorIsAnArrowAndFile) {
+    QImage before;
+    for (const bool several : {false, true}) {
+        SCOPED_TRACE(several ? "two layers" : "one layer");
+        ButtonDrag d;
+        Sample& s = d.s;
+        several ? d.choose({s.bottom, s.top}) : d.choose({s.top});
+        const QWidget* viewport = d.list.view->viewport();
+        d.hold(s.top, d.list.onRow(s.inner1), false);
+        const QCursor cursor = viewport->cursor();
+        ASSERT_EQ(cursor.shape(), Qt::BitmapCursor);
+        const double scale = viewport->devicePixelRatioF();
+        EXPECT_EQ(cursor.pixmap().devicePixelRatio(), scale);
+        EXPECT_EQ(cursor.pixmap().deviceIndependentSize(), QSizeF(28, 28));
+        const QImage image = cursor.pixmap().toImage();
+        const auto inkAt = [&](const QPointF& at) { return qAlpha(image.pixel((at * scale).toPoint())); };
+        EXPECT_GT(inkAt(cursor.hotSpot() + QPointF(1, 2)), 200) << "the arrow, just inside its point";
+        for (int i = 0; i < 28; ++i) {
+            EXPECT_EQ(inkAt(QPointF(i, 0)), 0) << "nothing above the point";
+            EXPECT_EQ(inkAt(QPointF(0, i)), 0) << "nor left of it";
+        }
+        EXPECT_GT(inkAt(QPointF(17, 20)), 200) << "the file, at its lower right";
+        d.moveOn(d.list.onRow(s.inner1), d.on("deleteButton"), false);
+        EXPECT_EQ(viewport->cursor().pixmap().toImage(), image) << "over a button";
+        if (several) {
+            EXPECT_EQ(image, before);
+        }
+        before = image;
+        EXPECT_TRUE(test::saveScreenshot(cursor.pixmap(), QStringLiteral("layer_drag_cursor")));
+        d.release(QPoint(-test::px(200), 0), false);
+    }
+}
+
+// The drop bar: a line where the layers land, its ring at the left of that level's rows, whether that is in a folder or outside it.
+TEST(LayerPanel, DropBarStartsAtItsLevel) {
+    ButtonDrag d;
+    Sample& s = d.s;
+    d.choose({s.bottom, s.top});
+    struct Case {
+        LayerId over;  // the bar goes above it
+        const char* where;
+    };
+    for (const Case& c : {Case{s.inner1, "inside the folder"}, Case{s.folder, "outside it"}}) {
+        SCOPED_TRACE(c.where);
+        const QPoint at = d.list.topEdgeOf(c.over);
+        d.hold(s.top, at, false);
+        const QImage shot = d.shot();
+        const QRect box = d.box(c.over);
+        const int half = test::px(8) / 2;  // of the ring
+        const QRect bar = ringColoured(shot, QRect(0, box.top() - half - 1, shot.width(), 2 * half + 2));
+        ASSERT_FALSE(bar.isEmpty());
+        EXPECT_NEAR(bar.right(), box.right() - test::px(4), 1);
+        EXPECT_EQ(shot.pixelColor(box.right() - test::px(8), box.center().y()), Theme::color(Theme::Token::Surface))
+            << "the row under the pointer isn't drawn as hovered";
+        const QRect line = ringColoured(shot, QRect(box.center().x(), box.top() - half - 1, 1, 2 * half + 2));
+        EXPECT_EQ(line.height(), test::px(2));
+        EXPECT_EQ(line.top(), box.top() - test::px(2) / 2) << "between the two rows";
+        int left = d.box(s.top).left();  // the first thing drawn between the rows: the ring, all smoothed edge at a small size
+        while (left < shot.width() - 1 && nearly(shot.pixelColor(left, line.top()), Theme::color(Theme::Token::Surface), 2 * kRounding))
+            ++left;
+        EXPECT_NEAR(left, box.left() + test::px(3), 1);
+        if (test::px(8) - 2 * test::px(2) >= 3) {  // smaller, the ring's middle is all smoothed edge
+            EXPECT_TRUE(nearly(shot.pixelColor(box.left() + test::px(3) + half, line.center().y()), Theme::color(Theme::Token::Surface),
+                               2 * kRounding))
+                << "the ring is open";
+        }
+        if (c.over == s.inner1) {
+            EXPECT_TRUE(d.save(at, QStringLiteral("layer_drag_between")));
+        }
+        d.release(QPoint(-test::px(200), 0), false);
+    }
+}
+
+// Above the first row and below the last one, at the list's own edges, the ring and the line are as whole as between two rows.
+TEST(LayerPanel, DropBarWholeAtTheEdges) {
+    ButtonDrag d;
+    Sample& s = d.s;
+    for (int i = 0; i < 12; ++i)
+        ASSERT_TRUE(s.doc.addLayer());
+    QCoreApplication::processEvents();
+    // The list as tall as whole rows, so its last row ends at its bottom edge.
+    const int spare = d.list.view->viewport()->height() % d.list.view->visualRect(d.list.model->indexOf(s.doc.currentLayerId())).height();
+    d.card->resize(d.card->width(), d.card->height() - spare);
+    QCoreApplication::processEvents();
+    QScrollBar* bar = d.list.view->verticalScrollBar();
+    ASSERT_GT(bar->maximum(), 0) << "more rows than the list shows";
+    const QRect view = d.list.view->viewport()->rect();
+    const auto barAt = [&](int y) {
+        const QModelIndex row = d.list.view->indexAt(QPoint(view.center().x(), view.center().y()));
+        const QPoint from = d.list.onRow(d.list.model->layerAt(row));
+        d.list.mouse(QEvent::MouseButtonPress, from);
+        d.moveOn(from, QPoint(from.x(), y), false);
+        const QRect found = ringColoured(d.shot(), d.inShot(view));
+        d.release(QPoint(-test::px(200), y), false);
+        return found;
+    };
+    bar->setValue(0);
+    const QModelIndex second = d.list.view->indexAt(QPoint(view.center().x(), test::px(60)));
+    const QRect between = barAt(d.list.view->visualRect(second).top() + 1);
+    ASSERT_FALSE(between.isEmpty());
+    for (const bool top : {true, false}) {
+        SCOPED_TRACE(top ? "the top" : "the bottom");
+        bar->setValue(top ? 0 : bar->maximum());
+        const QRect found = barAt(top ? 1 : view.bottom());
+        EXPECT_NEAR(found.height(), between.height(), 1);
+        EXPECT_EQ(found.left(), between.left());
+        EXPECT_EQ(found.right(), between.right());
+        EXPECT_NEAR(top ? found.top() : found.bottom(), top ? d.inShot(view).top() : d.inShot(view).bottom(), 3);
+    }
+}
+
+// Dropped on a folder, layers go into it: its row is outlined in the bar's colour with a faint fill, and there is no bar.
+TEST(LayerPanel, DropFolderIsOutlined) {
+    ButtonDrag d;
+    Sample& s = d.s;
+    d.choose({s.bottom, s.top});
+    const QImage still = d.shot();
+    const QPoint at = d.list.onRow(s.folder);
+    d.hold(s.top, at, false);
+    const QImage shot = d.shot();
+    const QRect box = d.box(s.folder);
+    const QColor ring = Theme::color(Theme::Token::FocusRing), surface = Theme::color(Theme::Token::Surface);
+    const QRect outline = ringColoured(shot, box);
+    EXPECT_NEAR(outline.left(), box.left() + 1, 1);
+    EXPECT_NEAR(outline.right(), box.right() - 1, 1);
+    EXPECT_NEAR(outline.top(), box.top() + 1, 1);
+    EXPECT_NEAR(outline.bottom(), box.bottom() - 1, 1);
+    const QPoint clear(box.right() - test::px(8), box.center().y());  // right of the names
+    EXPECT_TRUE(nearly(still.pixelColor(clear), surface, 0));
+    EXPECT_TRUE(nearly(shot.pixelColor(clear), mixed(ring, surface, 0.15), kRounding));
+    EXPECT_EQ(differing(still, shot, d.box(s.inner1)), 0) << "the layers in it are as they were";
+    EXPECT_TRUE(d.save(at, QStringLiteral("layer_drag_onto_folder")));
+    d.release(at, false);
+    EXPECT_EQ(s.children(s.folder), (Ids{s.inner1, s.inner2, s.bottom, s.top}));
+}
+
+// A layer dragged onto New Layer, Duplicate, Clear or Delete has that done to it, with the pen and the mouse alike, as one undo step.
+TEST(LayerPanel, ButtonsTakeADraggedLayer) {
+    for (const bool withPen : {false, true}) {
+        SCOPED_TRACE(withPen ? "pen" : "mouse");
+        ButtonDrag d;
+        Sample& s = d.s;
+        Sample::must(s.doc.fillLayer(s.bottom, Qt::red));
+        d.choose({s.top});  // not the one dragged: the press chooses it
+
+        d.list.drag(d.list.onRow(s.bottom), d.on("newLayerButton"), withPen);
+        const LayerId added = s.doc.currentLayerId();
+        EXPECT_EQ(s.children(kNoLayer), (Ids{s.bottom, added, s.folder, s.top})) << "a new layer above the one dragged";
+        EXPECT_EQ(s.steps(), 1);
+
+        d.list.drag(d.list.onRow(s.bottom), d.on("duplicateButton"), withPen);
+        const LayerId copy = s.doc.currentLayerId();
+        EXPECT_EQ(s.children(kNoLayer), (Ids{s.bottom, copy, added, s.folder, s.top}));
+        EXPECT_FALSE(s.doc.layer(copy)->pixels.isEmpty());
+        EXPECT_EQ(s.steps(), 2);
+
+        d.list.drag(d.list.onRow(s.bottom), d.on("clearLayerButton"), withPen);
+        EXPECT_TRUE(s.doc.layer(s.bottom)->pixels.isEmpty());
+        EXPECT_FALSE(s.doc.layer(copy)->pixels.isEmpty());
+        EXPECT_EQ(s.steps(), 3);
+
+        d.list.drag(d.list.onRow(s.folder), d.on("deleteButton"), withPen);
+        EXPECT_EQ(s.children(kNoLayer), (Ids{s.bottom, copy, added, s.top})) << "the folder went, with what it held";
+        EXPECT_EQ(s.steps(), 4);
+        EXPECT_TRUE(d.refused.isEmpty()) << d.refused.join(QLatin1Char(' ')).toStdString();
+
+        // The next click is a click.
+        d.list.drag(d.list.onRow(copy), d.list.onRow(copy), withPen);
+        EXPECT_EQ(s.doc.currentLayerId(), copy);
+        EXPECT_EQ(s.steps(), 4);
+    }
+}
+
+TEST(LayerPanel, ButtonsTakeSeveralDragged) {
+    for (const bool withPen : {false, true}) {
+        SCOPED_TRACE(withPen ? "pen" : "mouse");
+        ButtonDrag d;
+        Sample& s = d.s;
+        for (const LayerId id : {s.bottom, s.inner2})
+            Sample::must(s.doc.fillLayer(id, Qt::red));
+
+        // New Layer is greyed while several are chosen, but takes them: one new layer, above the topmost.
+        d.choose({s.bottom, s.inner2});
+        ASSERT_FALSE(d.button("newLayerButton")->isEnabled());
+        d.list.drag(d.list.onRow(s.bottom), d.on("newLayerButton"), withPen);
+        const LayerId added = s.doc.currentLayerId();
+        EXPECT_EQ(s.children(s.folder), (Ids{s.inner1, s.inner2, added}));
+        EXPECT_EQ(s.steps(), 1);
+        Sample::must(s.doc.undo());
+
+        d.choose({s.bottom, s.inner2});
+        d.list.drag(d.list.onRow(s.bottom), d.on("clearLayerButton"), withPen);
+        EXPECT_TRUE(s.doc.layer(s.bottom)->pixels.isEmpty());
+        EXPECT_TRUE(s.doc.layer(s.inner2)->pixels.isEmpty());
+        EXPECT_EQ(s.steps(), 1);
+
+        d.choose({s.bottom, s.inner2});
+        d.list.drag(d.list.onRow(s.inner2), d.on("duplicateButton"), withPen);
+        EXPECT_EQ(s.children(kNoLayer).size(), 4u);
+        EXPECT_EQ(s.children(s.folder).size(), 3u);
+        EXPECT_EQ(s.steps(), 1);
+        EXPECT_EQ(d.panel.selectedLayers().size(), 2u) << "the copies chosen, as the button leaves them";
+        Sample::must(s.doc.undo());
+
+        d.choose({s.top, s.bottom, s.inner2});
+        d.list.drag(d.list.onRow(s.bottom), d.on("deleteButton"), withPen);
+        EXPECT_EQ(s.children(kNoLayer), Ids{s.folder});
+        EXPECT_EQ(s.children(s.folder), Ids{s.inner1});
+        EXPECT_EQ(s.steps(), 1);
+    }
+}
+
+// Let go anywhere else outside the list, or after Escape, a drag changes nothing: not over the other buttons, the settings or past the
+// panel's edges. Before, a drop there put the layer at the bottom.
+TEST(LayerPanel, DropElsewhereChangesNothing) {
+    for (const bool withPen : {false, true}) {
+        SCOPED_TRACE(withPen ? "pen" : "mouse");
+        ButtonDrag d;
+        Sample& s = d.s;
+        d.choose({s.top});
+        const Ids order = s.children(kNoLayer);
+        const QRect view = d.list.view->viewport()->rect();
+        for (const char* name : {"newFolderButton", "mergeDownButton", "mergeLayersButton", "newMaskButton", "applyMaskButton",
+                                 "blendModeCombo", "opacityBar"}) {
+            d.list.drag(d.list.onRow(s.top), d.on(name), withPen);
+            EXPECT_EQ(s.steps(), 0) << name;
+        }
+        const int past = test::px(200);  // well outside the panel
+        for (const QPoint& at : {QPoint(-past, view.center().y()), QPoint(view.right() + past, view.center().y()),
+                                 QPoint(view.center().x(), view.bottom() + past), QPoint(view.center().x(), -4 * past)}) {
+            d.list.drag(d.list.onRow(s.top), at, withPen);
+            EXPECT_EQ(s.steps(), 0) << at.x() << ", " << at.y();
+        }
+
+        // Escape over Delete, the button still held and moved on over it before it is let go.
+        const QPoint bin = d.on("deleteButton");
+        d.hold(s.top, bin, withPen);
+        QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        QCoreApplication::sendEvent(d.list.view, &escape);
+        d.moveOn(bin, d.list.onRow(s.top), withPen);
+        d.moveOn(d.list.onRow(s.top), bin, withPen);
+        d.release(bin, withPen);
+        EXPECT_EQ(s.steps(), 0) << "after Escape";
+        EXPECT_EQ(s.children(kNoLayer), order);
+        EXPECT_TRUE(d.refused.isEmpty());
+        EXPECT_TRUE(d.button("mergeDownButton")->isEnabled()) << "the buttons as they were";
+
+        // And the next drag works.
+        d.list.drag(d.list.onRow(s.top), bin, withPen);
+        EXPECT_EQ(s.children(kNoLayer), (Ids{s.bottom, s.folder}));
+    }
+}
+
+// Escape ends the drag even while something else in the window takes Escape first, as the open Composites popup does (a filter on the
+// application): the layer held over Delete stays.
+TEST(LayerPanel, EscapeEndsTheDragFirst) {
+    struct TakesEscape : QObject {
+        bool eventFilter(QObject*, QEvent* event) override {
+            return event->type() == QEvent::KeyPress && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape;
+        }
+    } other;
+    for (const bool withPen : {false, true}) {
+        SCOPED_TRACE(withPen ? "pen" : "mouse");
+        ButtonDrag d;
+        qApp->installEventFilter(&other);
+        d.choose({d.s.top});
+        const QPoint bin = d.on("deleteButton");
+        d.hold(d.s.top, bin, withPen);
+        QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        QCoreApplication::sendEvent(&d.panel, &escape);  // wherever the keyboard is
+        d.release(bin, withPen);
+        EXPECT_EQ(d.s.steps(), 0);
+    }
+}
+
+// A drop is refused as the button's click is, with its message; a greyed Delete takes none.
+TEST(LayerPanel, DropsRefusedAsTheButtons) {
+    ButtonDrag d;
+    Sample& s = d.s;
+    Sample::must(s.doc.fillLayer(s.bottom, Qt::red));
+    setProps(s.doc, s.bottom, [](LayerProps& p) { p.locked = true; });
+    d.choose({s.bottom});
+    d.list.drag(d.list.onRow(s.bottom), d.on("clearLayerButton"), false);
+    EXPECT_EQ(d.refused, QStringList{describe(EditError::LayerLocked)});
+    EXPECT_EQ(s.steps(), 0);
+
+    d.refused.clear();
+    d.choose({s.bottom, s.folder, s.top});
+    d.list.drag(d.list.onRow(s.top), d.on("deleteButton"), false);
+    EXPECT_EQ(d.refused, QStringList{describe(EditError::LastLayer)});
+    EXPECT_EQ(s.steps(), 0);
+
+    d.refused.clear();
+    Sample::must(s.doc.deleteLayers({s.folder, s.top}));
+    d.choose({s.bottom});
+    d.hold(s.bottom, d.on("deleteButton"), false);
+    EXPECT_FALSE(d.button("deleteButton")->isEnabled()) << "the only layer: greyed while dragging too";
+    EXPECT_NE(d.button("deleteButton")->property("drop").toString(), QStringLiteral("over"));
+    d.release(d.on("deleteButton"), false);
+    EXPECT_TRUE(d.refused.isEmpty());
+    EXPECT_EQ(s.children(kNoLayer), Ids{s.bottom});
+}
+
+// With the layer's mask as the target, Clear hides all of the mask and Delete removes the mask, the layer staying: what the buttons do.
+TEST(LayerPanel, DropsActOnTheMaskTarget) {
+    ButtonDrag d;
+    Sample& s = d.s;
+    Sample::must(s.doc.fillLayer(s.top, Qt::red));
+    Sample::must(s.doc.addLayerMask(s.top));
+    d.choose({s.top});
+    s.doc.setMaskTarget(true);
+    // By its name, clear of both thumbnails, which choose the target.
+    const auto dropOn = [&](const char* name) {
+        const QRect row = d.list.view->visualRect(d.list.model->indexOf(s.top));
+        d.list.drag(QPoint(row.right() - test::px(12), row.center().y()), d.on(name), false);
+    };
+    dropOn("clearLayerButton");
+    EXPECT_TRUE(s.doc.layer(s.top)->mask->isEmpty());
+    EXPECT_FALSE(s.doc.layer(s.top)->pixels.isEmpty());
+    EXPECT_EQ(s.steps(), 1);
+    dropOn("deleteButton");
+    ASSERT_NE(s.doc.layer(s.top), nullptr);
+    EXPECT_FALSE(s.doc.layer(s.top)->mask);
+    EXPECT_EQ(s.steps(), 2);
+    dropOn("deleteButton");
+    EXPECT_EQ(s.doc.layer(s.top), nullptr) << "without a mask, the layer";
+}
+
+// While layers are dragged the four buttons that take them stay on, the others are greyed, and the one under the pointer is filled with
+// the accent, until it is past the panel. Nothing else is drawn over the panel, for one layer or several.
+TEST(LayerPanel, DragShowsOnTheButtons) {
+    ButtonDrag d;
+    Sample& s = d.s;
+    const char* const takes[] = {"newLayerButton", "duplicateButton", "clearLayerButton", "deleteButton"};
+    const char* const others[] = {"newFolderButton", "mergeDownButton", "mergeLayersButton", "newMaskButton", "applyMaskButton"};
+    const QPoint bin = d.on("deleteButton");
+    // Just inside the button's top-left corner, clear of its icon.
+    const auto fillOf = [&](const char* name) {
+        const QWidget* b = d.button(name);
+        return d.panel.grab().toImage().pixelColor(b->mapTo(&d.panel, QPoint(test::px(4), test::px(4))) * d.panel.devicePixelRatioF());
+    };
+    for (const bool several : {false, true}) {
+        SCOPED_TRACE(several ? "three layers" : "one layer");
+        several ? d.choose({s.top, s.inner2, s.bottom}) : d.choose({s.bottom});
+        const QImage still = d.shot();
+        d.hold(s.bottom, bin, false);
+        for (const char* name : takes)
+            EXPECT_TRUE(d.button(name)->isEnabled()) << name;
+        for (const char* name : others)
+            EXPECT_FALSE(d.button(name)->isEnabled()) << name;
+        EXPECT_EQ(fillOf("deleteButton"), Theme::color(Theme::Token::Accent));
+        EXPECT_NE(fillOf("clearLayerButton"), Theme::color(Theme::Token::Accent));
+        const QImage dragging = d.shot();
+        const int buttonsTop = d.button("newLayerButton")->mapTo(d.card.get(), QPoint()).y();
+        const int listTop = d.inShot(d.list.view->viewport()->rect()).top();
+        const int buttonsEnd = d.button("deleteButton")->mapTo(d.card.get(), QPoint(0, d.button("deleteButton")->height())).y();
+        EXPECT_EQ(differing(still, dragging, QRect(0, 0, still.width(), buttonsTop)), 0) << "the settings above the buttons";
+        EXPECT_EQ(differing(still, dragging, QRect(0, buttonsEnd, still.width(), listTop - buttonsEnd)), 0) << "below them";
+        EXPECT_EQ(differing(still, dragging, d.box(s.folder)), 0) << "a row not dragged";
+
+        const QPoint away(-test::px(200), bin.y());
+        d.moveOn(bin, away, false);
+        EXPECT_NE(fillOf("deleteButton"), Theme::color(Theme::Token::Accent));
+        d.release(away, false);
+        EXPECT_EQ(s.steps(), 0);
+        EXPECT_TRUE(d.button("newFolderButton")->isEnabled());
+        EXPECT_EQ(d.button("newLayerButton")->isEnabled(), !several);
+        EXPECT_EQ(d.button("clearLayerButton")->property("drop").toString(), QString());
+    }
+}
+
+// The list stays where it is scrolled while its rows are held over the buttons just above it.
+TEST(LayerPanel, HeldOverButtonsNoScroll) {
+    ButtonDrag d;
+    Sample& s = d.s;
+    for (int i = 0; i < 12; ++i)
+        ASSERT_TRUE(s.doc.addLayer());
+    d.choose({s.bottom});
+    QCoreApplication::processEvents();
+    QScrollBar* bar = d.list.view->verticalScrollBar();
+    bar->setValue(bar->maximum());
+    ASSERT_GT(bar->value(), 0);
+    const int before = bar->value();
+    const QPoint bin = d.on("deleteButton");
+    const QPoint from = d.list.onRow(s.bottom);
+    d.list.mouse(QEvent::MouseButtonPress, from);
+    d.list.mouse(QEvent::MouseMove, from - QPoint(0, test::px(20)));
+    d.list.mouse(QEvent::MouseMove, from - QPoint(0, test::px(40)));
+    d.list.mouse(QEvent::MouseMove, bin);
+    wait(400);
+    EXPECT_EQ(bar->value(), before);
+    d.release(QPoint(-test::px(200), bin.y()), false);
+}
+
+// The pen through the window, its mouse events made by Qt or by the platform and late, a quick flick too: one layer deleted by each drop.
+TEST(LayerPanel, PenDropDeletesOnlyItsLayer) {
+    for (const int steps : {4, 16})
+        for (const int lag : {WindowPen::kQtMakesMouse, 0, 1, 3, 8}) {
+            SCOPED_TRACE(std::to_string(steps) + " steps, lag " + std::to_string(lag));
+            ButtonDrag d;
+            Sample& s = d.s;
+            d.choose({s.top});
+            WindowPen pen{d.list.view, lag};
+            pen.steps = steps;
+            pen.drag(d.list.onRow(s.top), d.on("deleteButton"));
+            EXPECT_EQ(s.children(kNoLayer), (Ids{s.bottom, s.folder}));
+            EXPECT_EQ(s.steps(), 1);
+        }
+}
+
+// The mouse release made from the pen's may never reach the list (a message opened, the window lost the pen): the next tap is still a tap,
+// after a drop on Delete and after Escape.
+TEST(LayerPanel, PenTapsAfterALostRelease) {
+    constexpr int kNeverSent = 1000;  // events behind: more than a drag has
+    for (const bool escaped : {false, true}) {
+        SCOPED_TRACE(escaped ? "after Escape" : "after a drop");
+        ButtonDrag d;
+        Sample& s = d.s;
+        d.choose({s.top});
+        WindowPen pen{d.list.view};
+        const QPoint from = d.list.onRow(s.top), bin = d.on("deleteButton");
+        pen.send(QEvent::TabletPress, from);
+        for (int i = 1; i <= pen.steps; ++i)
+            pen.send(QEvent::TabletMove, from + (bin - from) * i / pen.steps);
+        if (escaped) {
+            QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+            QCoreApplication::sendEvent(d.list.view, &escape);
+        }
+        pen.lag = kNeverSent;
+        pen.send(QEvent::TabletRelease, bin);
+        pen.waiting.clear();
+        pen.lag = WindowPen::kQtMakesMouse;
+        QCoreApplication::processEvents();
+        ASSERT_EQ(s.steps(), escaped ? 0 : 1);
+
+        // The row not current now: a drop on Delete makes the folder's the current one.
+        ASSERT_NE(s.doc.currentLayerId(), s.bottom);
+        const QPoint tap = d.list.onRow(s.bottom);
+        pen.send(QEvent::TabletPress, tap);
+        pen.send(QEvent::TabletRelease, tap);
+        QCoreApplication::processEvents();
+        EXPECT_EQ(s.doc.currentLayerId(), s.bottom);
+        EXPECT_EQ(d.panel.selectedLayers(), Ids{s.bottom});
+
+        // And the next drag a drag.
+        const int before = s.steps();
+        pen.drag(d.list.onRow(s.bottom), d.on("newLayerButton"));
+        EXPECT_EQ(s.steps(), before + 1);
+    }
 }
 
 // "When theres more than 2 nested layers, no horizontal scrollbar at the bottom of the layer panel": the list shows its sideways scroll

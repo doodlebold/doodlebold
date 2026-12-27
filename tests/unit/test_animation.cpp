@@ -4,6 +4,7 @@
 #include "core/document/Clipboard.h"
 #include "core/document/Document.h"
 #include "core/io/DoodleFormat.h"
+#include "core/io/FileLimits.h"
 #include "core/io/ImageConvert.h"
 
 #include <QBuffer>
@@ -13,6 +14,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <optional>
 #include <stdexcept>
 
 #include <gtest/gtest.h>
@@ -228,6 +230,17 @@ TEST(Animation, KeepOnlyThisFrameMakesAPictureAgain) {
     EXPECT_EQ(shown(doc, 5, 5), 0xffffffffu);
     ASSERT_TRUE(doc.undo());
     EXPECT_EQ(doc.frameCount(), 2);
+}
+
+// Past every track's end nothing shows, so there is no layer to keep: a canvas without one could never be saved.
+TEST(Animation, KeepOnlyNothingIsRefused) {
+    constexpr int kPastEveryEnd = 5;
+    Document doc(QSize(32, 32), Qt::white);
+    ASSERT_TRUE(doc.newFrame());
+    ASSERT_TRUE(doc.goToBeat(kPastEveryEnd));
+    EXPECT_EQ(doc.keepOnlyCurrentFrame().error(), EditError::LastLayer);
+    EXPECT_EQ(doc.frameCount(), 2);
+    doodlebold::testing::expectSavesSafely(doc.content());
 }
 
 TEST(Animation, OnionSkinsAreDisplayOnly) {
@@ -803,6 +816,150 @@ TEST(AnimationFile, EndedTrackRoundTrips) {
     EXPECT_EQ(animation_ops::exportedBeat(back.state(), 0).pixel(28, 28), QColor(Qt::blue).rgba());
 }
 
+// The playhead past the end of every track, the stack empty: the file names the current track's layer as the current one, so it
+// opens again, and the playhead stays where it was.
+TEST(AnimationFile, SavesPastEveryTracksEnd) {
+    Document doc(QSize(32, 32), Qt::white);
+    threeTracks(doc);
+    const LayerId top = doc.currentLayerId();
+    ASSERT_TRUE(doc.goToBeat(3));
+    ASSERT_EQ(topLevelCount(doc), 0);
+    doodlebold::testing::expectSavesSafely(doc.content());
+    auto loaded = parse(saved(doc.content()));
+    ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    Document back(loaded.value().content);
+    EXPECT_EQ(back.beat(), 3);
+    EXPECT_EQ(topLevelCount(back), 0);
+    ASSERT_TRUE(back.goToBeat(0));
+    EXPECT_EQ(back.currentLayerId(), top);
+}
+
+// The chosen track hidden or ended, so that another track's layer is the current one: it is the one in use there, not the top one,
+// which nothing had noted: the file then read back with another layer in use than was written, and every save was refused.
+TEST(AnimationFile, SavesWithLowerLayerInUse) {
+    constexpr int kPastTrack2 = 2, kPastEveryEnd = 9;
+    for (const bool hidden : {false, true})
+        for (const int beat : {kPastTrack2, kPastEveryEnd}) {
+            SCOPED_TRACE(::testing::Message() << (hidden ? "hidden" : "ended") << " at beat " << beat);
+            Document doc(QSize(32, 32), Qt::white);
+            const LayerId low = doc.currentLayerId();
+            ASSERT_TRUE(doc.addLayer());
+            doc.setCurrentLayer(low);
+            ASSERT_TRUE(doc.addTrack());
+            ASSERT_TRUE(doc.goToCell(0, 0));
+            ASSERT_TRUE(doc.setFrameHold(0, 4));
+            ASSERT_TRUE(doc.setTrackHidden(1, hidden) || !hidden);
+            ASSERT_TRUE(doc.goToCell(1, 0));
+            ASSERT_TRUE(doc.goToBeat(beat));
+            EXPECT_EQ(doc.currentLayerId(), beat == kPastTrack2 ? low : kNoLayer);
+            doodlebold::testing::expectSavesSafely(doc.content());
+            auto loaded = parse(saved(doc.content()));
+            ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+            Document back(loaded.value().content);
+            EXPECT_EQ(back.currentLayerId(), doc.currentLayerId());
+            ASSERT_TRUE(back.goToCell(0, 0));
+            EXPECT_EQ(back.currentLayerId(), low);
+        }
+}
+
+// Clear Frames makes a text layer a plain one, which keeps no text: a file doesn't write a plain layer's, so it read back unlike the
+// one written, and every save was refused. With the frame in the stack, and away from the playhead.
+TEST(AnimationFile, ClearedTextLayerSaves) {
+    for (const int playhead : {0, 1}) {
+        SCOPED_TRACE(playhead);
+        Document doc(QSize(32, 32), Qt::white);
+        const auto text = doc.addTextLayer({});
+        ASSERT_TRUE(text);
+        ASSERT_TRUE(doc.newFrame());
+        (void)doc.goToCell(0, playhead);
+        ASSERT_TRUE(doc.clearFrames({0}));
+        ASSERT_TRUE(doc.goToCell(0, 1 - playhead));
+        const animation_ops::OwnLayers cleared = animation_ops::ownLayers(doc.state(), 0);
+        const auto was = std::ranges::find_if(cleared, [&](const LayerNode* n) { return n->props.id == text.value(); });
+        ASSERT_NE(was, cleared.end());
+        EXPECT_FALSE((*was)->isText());
+        EXPECT_FALSE((*was)->text.has_value());
+        doodlebold::testing::expectSavesSafely(doc.content());
+    }
+}
+
+// Clear Track leaves the frame's layers and folders, blank. Out of the stack, a folder given a picture of its own there read back
+// unlike the one written, and every save was refused.
+TEST(AnimationFile, ClearedFolderSaves) {
+    Document doc(QSize(32, 32), Qt::white);
+    ASSERT_TRUE(doc.newFrame());
+    ASSERT_TRUE(doc.addFolder());
+    ASSERT_TRUE(doc.clearTrack(0));
+    ASSERT_TRUE(doc.newFrame());  // the cleared frame leaves the stack
+    const animation_ops::OwnLayers cleared = animation_ops::ownLayers(doc.state(), 0);
+    ASSERT_TRUE(std::ranges::any_of(cleared, [](const LayerNode* n) { return n->isFolder(); }));
+    doodlebold::testing::expectSavesSafely(doc.content());
+}
+
+// Folders, one in the other, pasted from a canvas of another size are given no picture of their own: a folder read back has none, so
+// once their frame left the stack every save was refused.
+TEST(AnimationFile, PastedFoldersSave) {
+    Document from(QSize(64, 64), Qt::white);
+    const LayerId painted = from.currentLayerId();
+    paint(from, QRect(0, 0, 8, 8), Qt::red);
+    const auto outer = from.addFolder(), inner = from.addFolder();
+    ASSERT_TRUE(outer && inner);
+    (void)from.moveLayer(inner.value(), outer.value(), 0);
+    ASSERT_TRUE(from.moveLayer(painted, inner.value(), 0));
+    const auto copied = from.copyLayers({outer.value()});
+    ASSERT_TRUE(copied);
+    Document doc(QSize(32, 32), Qt::white);
+    const auto pasted = doc.pasteLayers(copied.value());
+    ASSERT_TRUE(pasted);
+    const LayerNode* folder = doc.layer(pasted.value().front());
+    ASSERT_EQ(folder->children.size(), 1u);
+    EXPECT_TRUE(folder->pixels.size().isEmpty());
+    EXPECT_TRUE(folder->children.front().pixels.size().isEmpty());
+    ASSERT_TRUE(doc.newFrame());
+    doodlebold::testing::expectSavesSafely(doc.content());
+}
+
+// With a hidden track chosen, every command that adds a layer is refused: a layer put there was in no frame, and every save failed.
+// Also with the playhead past the end of the shown track, where Paste and Import Layer had no frame to put theirs in either.
+TEST(AnimationTracks, HiddenTrackTakesNoNewLayer) {
+    ClipboardImage picture;
+    picture.image = QImage(4, 4, QImage::Format_RGBA8888_Premultiplied);
+    picture.image.fill(Qt::red);
+    const auto refusal = [](const auto& done) { return done ? std::nullopt : std::optional(done.error()); };
+    using Command = std::function<std::optional<EditError>(Document&)>;
+    const std::vector<std::pair<const char*, Command>> commands{
+        {"New Layer", [&](Document& d) { return refusal(d.addLayer()); }},
+        {"New Layer Folder", [&](Document& d) { return refusal(d.addFolder()); }},
+        {"New Text Layer", [&](Document& d) { return refusal(d.addTextLayer({})); }},
+        {"Flatten Image", [&](Document& d) { return refusal(d.flattenImage()); }},
+        {"Paste", [&](Document& d) { return refusal(d.paste(picture)); }},
+        {"Paste copied layers",
+         [&](Document& d) {
+             ClipboardImage copied;
+             copied.layers.push_back(LayerStack(d.size()).makeRaster(QStringLiteral("copied")));
+             copied.canvas = d.size();
+             return refusal(d.pasteLayers(copied));
+         }},
+        {"Import Layer", [&](Document& d) { return refusal(d.addImageLayer(TiledImage(d.size()), {})); }},
+    };
+    for (const int beat : {0, 3})
+        for (const auto& [name, command] : commands) {
+            SCOPED_TRACE(::testing::Message() << name << " at beat " << beat);
+            Document doc(QSize(32, 32), Qt::white);
+            twoTracks(doc);
+            ASSERT_TRUE(doc.setTrackHidden(1, true));
+            ASSERT_TRUE(doc.goToCell(1, 0));
+            (void)doc.goToBeat(beat);
+            const int before = topLevelCount(doc);
+            EXPECT_EQ(command(doc), EditError::TrackHidden);
+            EXPECT_EQ(topLevelCount(doc), before);
+            doodlebold::testing::expectSavesSafely(doc.content());
+            ASSERT_TRUE(doc.setTrackHidden(1, false));
+            ASSERT_TRUE(doc.goToCell(1, 0));
+            EXPECT_TRUE(doc.addLayer()) << "shown again, it takes one";
+        }
+}
+
 // A hidden track shows and plays nothing.
 TEST(AnimationTracks, OneTrackStaysShown) {
     Document doc(QSize(32, 32), Qt::white);
@@ -1245,6 +1402,16 @@ TEST(Animation, DuplicateTrackCopiesEveryFrame) {
     EXPECT_EQ(doc.animation().trackCount(), 1);
 }
 
+// A faded track's copy is as faded: a copy at 100 % would show stronger than the track it was made from.
+TEST(Animation, DuplicateTrackKeepsItsOpacity) {
+    constexpr int kFaded = 40;  // percent: anything but the default
+    Document doc(QSize(32, 32), Qt::white);
+    ASSERT_TRUE(doc.newFrame());
+    ASSERT_TRUE(doc.setTrackOpacity(0, kFaded));
+    const int copied = doc.duplicateTrack(0).value();
+    EXPECT_EQ(doc.animation().tracks[static_cast<std::size_t>(copied)].opacity, kFaded);
+}
+
 // The play range and Play's speed are kept in the file; the range stays inside the animation.
 TEST(Animation, ThePlayRangeAndSpeedAreSaved) {
     Document doc(QSize(32, 32), Qt::white);
@@ -1549,6 +1716,14 @@ TEST(AnimationTracks, LayerCommandsStayInFrame) {
     EXPECT_EQ(doc.state().layers.root().children.front().props.id, lower);
     EXPECT_EQ(doc.undoStack()->count(), steps + 2);
 
+    // A folder made to hold both is the frame's too, over the lower track's layer.
+    const auto holding = doc.addFolderHolding({added.value(), upper});
+    ASSERT_TRUE(holding);
+    EXPECT_EQ(doc.frameLayers(), std::vector<LayerId>{holding.value()});
+    EXPECT_EQ(doc.state().layers.root().children.front().props.id, lower);
+    doc.undoStack()->undo();
+    doc.setCurrentLayer(added.value());
+
     // A folder made of it, and the layer taken out again to the frame's bottom, stays the frame's.
     const auto folder = doc.addFolder();
     ASSERT_TRUE(folder);
@@ -1751,7 +1926,7 @@ void twoLayersOnTop(Document& doc) {
 }
 
 // Whether `got` is `want` give or take the rounding of compositing in floats and drawing to 8 bits.
-bool near(QRgb got, const QColor& want) {
+bool closeTo(QRgb got, const QColor& want) {
     constexpr int kRounding = 2;
     const QColor g = QColor::fromRgba(got);
     return std::abs(g.red() - want.red()) <= kRounding && std::abs(g.green() - want.green()) <= kRounding &&
@@ -1773,20 +1948,106 @@ TEST(AnimationTracks, FadedTrackIsFlattened) {
     EXPECT_TRUE(doc.hasUnderlay());
     ASSERT_EQ(doc.beat(), 1);  // the green frame below
     const QImage canvas = doc.displayImage();
-    EXPECT_TRUE(near(canvas.pixel(2, 2), QColor(128, 255, 0)));  // yellow alone, half over green
-    EXPECT_TRUE(near(canvas.pixel(6, 6), QColor(0, 128, 128)));  // blue, half over green
+    EXPECT_TRUE(closeTo(canvas.pixel(2, 2), QColor(128, 255, 0)));  // yellow alone, half over green
+    EXPECT_TRUE(closeTo(canvas.pixel(6, 6), QColor(0, 128, 128)));  // blue, half over green
     EXPECT_EQ(canvas.pixel(20, 20), QColor(Qt::green).rgba());   // nothing of the faded track there
     EXPECT_EQ(doc.projection().pixel(2, 2), QColor(Qt::yellow).rgba());  // what the tools read: the layers as they are
     const QImage exported = animation_ops::exportedBeat(doc.state(), 1);
     for (const QPoint at : {QPoint(2, 2), QPoint(6, 6), QPoint(20, 20)})
-        EXPECT_TRUE(near(exported.pixel(at), QColor::fromRgba(canvas.pixel(at))));
+        EXPECT_TRUE(closeTo(exported.pixel(at), QColor::fromRgba(canvas.pixel(at))));
     // At beat 0 the lower track shows its red frame, from outside the stack.
     const QImage first = animation_ops::exportedBeat(doc.state(), 0);
-    EXPECT_TRUE(near(first.pixel(2, 2), QColor(255, 128, 0)));
-    EXPECT_TRUE(near(doc.framePicture(0).pixel(2, 2), QColor(255, 128, 0)));
+    EXPECT_TRUE(closeTo(first.pixel(2, 2), QColor(255, 128, 0)));
+    EXPECT_TRUE(closeTo(doc.framePicture(0).pixel(2, 2), QColor(255, 128, 0)));
     ASSERT_TRUE(doc.setTrackOpacity(1, AnimationTrack::kFullOpacity));
     EXPECT_FALSE(doc.hasUnderlay());
     EXPECT_EQ(doc.displayImage().pixel(2, 2), QColor(Qt::yellow).rgba());
+}
+
+// Keep Only This Frame: a faded track's layers go into a folder at its opacity, so the picture stays as it was.
+TEST(AnimationTracks, KeepOnlyKeepsATracksFade) {
+    Document doc(QSize(32, 32), Qt::white);
+    twoLayersOnTop(doc);
+    ASSERT_TRUE(doc.setTrackOpacity(1, kHalf));
+    const QString track = doc.animation().tracks[1].name;
+    const LayerId current = doc.currentLayerId();
+    const QImage before = doc.displayImage();
+    ASSERT_TRUE(doc.keepOnlyCurrentFrame());
+    EXPECT_EQ(doc.displayImage(), before);
+    EXPECT_EQ(doc.currentLayerId(), current);
+    const std::vector<LayerNode>& kept = doc.layers().root().children;
+    ASSERT_EQ(kept.size(), 2u);
+    EXPECT_FALSE(kept[0].isFolder());
+    EXPECT_TRUE(kept[1].isFolder());
+    EXPECT_NE(kept[1].props.id, kNoLayer);
+    EXPECT_EQ(kept[1].props.name, track);
+    EXPECT_EQ(kept[1].props.opacity, kHalf);
+    EXPECT_EQ(kept[1].children.size(), 2u);
+    doodlebold::testing::expectSavesSafely(doc.content());
+    const auto opened = parse(saved(doc.content()));
+    ASSERT_TRUE(opened.ok());
+    EXPECT_EQ(Document(opened.value().content).displayImage(), before);
+    ASSERT_TRUE(doc.undo());
+    EXPECT_EQ(doc.animation().tracks[1].opacity, kHalf);
+    EXPECT_EQ(doc.displayImage(), before);
+}
+
+// Only a faded track with layers there gets a folder: not one at full opacity, nor a hidden one.
+TEST(AnimationTracks, KeepOnlyFoldsOnlyFadedTracks) {
+    Document doc(QSize(32, 32), Qt::white);
+    twoLayersOnTop(doc);
+    const auto ids = [&doc] {
+        std::vector<LayerId> out;
+        for (const LayerNode& n : doc.layers().root().children)
+            out.push_back(n.props.id);
+        return out;
+    };
+    std::vector<LayerId> before = ids();
+    ASSERT_TRUE(doc.keepOnlyCurrentFrame());
+    EXPECT_EQ(ids(), before);
+    ASSERT_TRUE(doc.undo());
+    ASSERT_TRUE(doc.setTrackOpacity(1, kHalf));
+    ASSERT_TRUE(doc.setTrackHidden(1, true));
+    before = ids();
+    ASSERT_EQ(before.size(), 1u);
+    ASSERT_TRUE(doc.keepOnlyCurrentFrame());
+    EXPECT_EQ(ids(), before);
+}
+
+// The track's folder is one level more: refused where the layers' own folders go as deep as folders may.
+TEST(AnimationTracks, KeepOnlyRefusesTooDeepFolders) {
+    Document doc(QSize(32, 32), Qt::white);
+    ASSERT_TRUE(doc.newFrame());
+    LayerId top = doc.currentLayerId();
+    for (int i = 0; i < LayerStack::kMaxFolderLevels; ++i)
+        top = doc.addFolderHolding({top}).value();
+    ASSERT_TRUE(doc.setTrackOpacity(0, kHalf));
+    const int steps = doc.undoStack()->count();
+    EXPECT_EQ(doc.keepOnlyCurrentFrame().error(), EditError::FoldersTooDeep);
+    EXPECT_EQ(doc.undoStack()->count(), steps);
+    EXPECT_EQ(doc.frameCount(), 2);
+    EXPECT_EQ(doc.layers().root().children.front().props.id, top);
+    ASSERT_TRUE(doc.setTrackOpacity(0, AnimationTrack::kFullOpacity));
+    EXPECT_TRUE(doc.keepOnlyCurrentFrame());
+}
+
+// The track's folder counts: a frame with as many layers as a file holds would make a canvas that can't be saved.
+TEST(AnimationTracks, KeepOnlyCountsTheNewFolder) {
+    Document doc(QSize(32, 32), Qt::white);
+    ASSERT_TRUE(doc.newFrame());
+    ASSERT_TRUE(doc.setTrackOpacity(0, kHalf));
+    for (const bool full : {false, true}) {
+        DocumentState s = doc.state();
+        LayerNode folder = s.layers.makeFolder(QStringLiteral("Full"));
+        folder.children.assign(static_cast<std::size_t>(file_limits::kMaxLayers - (full ? 1 : 2)), LayerNode{});
+        for (LayerNode& n : folder.children)
+            n.props.id = s.layers.allocateId();
+        s.animation.tracks[0].layers = {folder.props.id};
+        s.layers.root().children = {std::move(folder)};
+        const EditResult<> kept = animation_ops::keepOnly(s);
+        ASSERT_EQ(kept.ok(), !full);
+        EXPECT_TRUE(!full || kept.error() == EditError::MoreLayersThanAFile);
+    }
 }
 
 // While a stroke paints the faded track, the canvas shows what it paints at the track's opacity, as it will be.
@@ -1800,7 +2061,7 @@ TEST(AnimationTracks, FadedTrackStrokeIsFaded) {
     const QRect dab(10, 0, 4, 4);
     layer->fill(dab, Qt::blue);
     doc.notifyPixelsChanged(doc.currentLayerId(), dab);
-    EXPECT_TRUE(near(doc.displayImage().pixel(11, 1), QColor(0, 128, 128)));
+    EXPECT_TRUE(closeTo(doc.displayImage().pixel(11, 1), QColor(0, 128, 128)));
     doc.setPainting(false);
 }
 
@@ -1860,7 +2121,7 @@ TEST(AnimationTracks, FlatSaveShowsFading) {
     twoLayersOnTop(doc);
     ASSERT_TRUE(doc.setTrackOpacity(1, kHalf));
     const QImage picture = io::flattenedPicture(doc.content(), false);
-    EXPECT_TRUE(near(picture.pixel(2, 2), QColor(128, 255, 0)));  // yellow alone, half over green
-    EXPECT_TRUE(near(picture.pixel(6, 6), QColor(0, 128, 128)));
+    EXPECT_TRUE(closeTo(picture.pixel(2, 2), QColor(128, 255, 0)));  // yellow alone, half over green
+    EXPECT_TRUE(closeTo(picture.pixel(6, 6), QColor(0, 128, 128)));
     EXPECT_EQ(picture.pixel(20, 20), QColor(Qt::green).rgb());
 }

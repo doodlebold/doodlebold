@@ -16,6 +16,8 @@ public:
     const QuickShapeEdit& edit() const { return m_edit; }
     bool adjusting() const { return m_adjusting; }
     void setAdjusting(bool on) { m_adjusting = on; }
+    // On while the stroke is on its way to the shape: the handles show once it's there.
+    void setGliding(bool on) { m_gliding = on; }
     // Whether a press here is for the handles, not the next stroke.
     bool takes(const QPointF& doc) const;
 
@@ -31,6 +33,7 @@ private:
     QuickShapeEdit m_edit;
     std::function<void()> m_changed;
     bool m_adjusting = false;
+    bool m_gliding = false;
 };
 
 }

@@ -16,6 +16,7 @@
 #include "ui/CrashReportDialog.h"
 #include "ui/EffectDialog.h"
 #include "ui/JpegQualityDialog.h"
+#include "ui/LayerStylesDialog.h"
 #include "ui/MainWindow.h"
 #include "ui/MemoryNotice.h"
 #include "ui/NewCanvasDialog.h"
@@ -376,6 +377,7 @@ TEST(ScreenFit, EveryWindowAndDialog) {
                                                      animation, QSize(2000, 1125), nullptr, estimate, VideoInto::ThisCanvas, &gif));
         checkDialog(report, QStringLiteral("Onion Skin"), std::make_unique<OnionSkinDialog>(animation.view));
         checkDialog(report, QStringLiteral("Add Multiple Frames"), std::make_unique<AddFramesDialog>());
+        checkDialog(report, QStringLiteral("Repeat Frames"), std::make_unique<RepeatFramesDialog>(16, 2));
     }
     {
         // As it opens, and with its most fields: Transform Layers, with a pattern and its hint.
@@ -386,6 +388,13 @@ TEST(ScreenFit, EveryWindowAndDialog) {
         transform->setKind(BulkChangeKind::TransformLayers);
         transform->setTarget(BulkTarget::LayersInFoldersNamed, QStringLiteral("^Video"));
         checkDialog(report, QStringLiteral("Bulk Change, Transform Layers"), std::move(transform));
+        // As it opens, and on its tallest page.
+        checkDialog(report, QStringLiteral("Layer Styles"),
+                    std::make_unique<LayerStylesDialog>(QStringLiteral("Lines"), LayerStyles(), LayerStyles::kDefaultLight, nullptr));
+        LayerStyles bevelled;
+        bevelled.bevel.on = true;
+        checkDialog(report, QStringLiteral("Layer Styles, Bevel & Emboss"),
+                    std::make_unique<LayerStylesDialog>(QStringLiteral("Lines"), bevelled, LayerStyles::kDefaultLight, nullptr));
     }
 
     // Timelapse.

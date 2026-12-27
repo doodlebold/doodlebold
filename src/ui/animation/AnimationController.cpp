@@ -3,10 +3,12 @@
 #include "core/animation/AnimationOps.h"
 #include "core/animation/FrameReadAhead.h"
 #include "core/document/Document.h"
+#include "core/io/FileLimits.h"
 #include "ui/Components.h"
 #include "ui/FrameProgress.h"
 #include "ui/animation/FrameStrip.h"
 #include "ui/animation/SoundPlayback.h"
+#include "ui/animation/CompositesPopup.h"
 #include "ui/animation/TimelinePanel.h"
 
 #include <QApplication>
@@ -15,13 +17,11 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QMessageBox>
-#include <QProgressDialog>
 #include <QPushButton>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 
 #include <algorithm>
-#include <chrono>
 #include <optional>
 
 namespace doodlebold {
@@ -59,6 +59,11 @@ std::optional<SoundClip> soundClip(const Animation& a, int id) {
     return std::nullopt;
 }
 
+// The canvas's own timeline, with its sounds, whatever is open.
+DocumentState wholeCanvas(const Document& doc) {
+    return doc.openCompositeId() ? animation_ops::withoutCopies(doc.state()) : doc.state();
+}
+
 // The clips that play and are exported: none of a hidden sound track, and no muted one.
 std::vector<SoundClip> heardSounds(const Animation& a) {
     std::vector<SoundClip> out;
@@ -86,11 +91,6 @@ public:
 
 }
 
-template <typename T> void AnimationController::report(const T& result) {
-    if (!result && result.error() != EditError::NoChange)
-        emit refused(describe(result.error()));
-}
-
 AnimationController::AnimationController(TimelinePanel* panel, ToolsSource tools, QWidget* dialogParent, QObject* parent)
     : QObject(parent),
       m_panel(panel),
@@ -112,6 +112,7 @@ AnimationController::AnimationController(TimelinePanel* panel, ToolsSource tools
     connect(panel, &TimelinePanel::playRequested, this, &AnimationController::togglePlay);
     connect(panel, &TimelinePanel::newFrameRequested, this, &AnimationController::newFrame);
     connect(panel, &TimelinePanel::duplicateRequested, this, [this] { duplicateFrames(); });
+    connect(panel, &TimelinePanel::repeatRequested, this, &AnimationController::repeatFrames);
     connect(panel, &TimelinePanel::holdSetRequested, this, &AnimationController::setHold);
     connect(panel, &TimelinePanel::holdAlwaysRequested, this, &AnimationController::setHoldAlways);
     connect(panel, &TimelinePanel::addTrackRequested, this, &AnimationController::addTrack);
@@ -156,6 +157,7 @@ AnimationController::AnimationController(TimelinePanel* panel, ToolsSource tools
     connect(panel, &TimelinePanel::keepOnlyRequested, this, &AnimationController::keepOnlyThisFrame);
     connect(panel, &TimelinePanel::hideRequested, this, [this] { setTimelineShown(false); });
     connect(panel, &TimelinePanel::refused, this, &AnimationController::refused);
+    connectComposites();
     panel->strip()->setSoundPeaks([this](const SoundClip& clip) { return soundPeaks(clip); });
 }
 
@@ -174,6 +176,11 @@ void AnimationController::setDocument(Document* doc) {
     m_docConnections.clear();
     m_doc = doc;
     m_panel->setDocument(doc);
+    if (m_popup) {
+        m_popup->setDocument(doc);
+        if (!doc)
+            m_popup->hide();
+    }
     if (doc) {
         m_docConnections = {connect(doc, &Document::animationChanged, this, &AnimationController::syncSound)};
         if (!m_known.contains(doc)) {
@@ -253,6 +260,29 @@ void AnimationController::duplicateFrames(bool selection) {
     }));
 }
 
+void AnimationController::repeatFrames() {
+    if (!m_doc)
+        return;
+    stop();
+    const std::vector<animation_ops::FrameCell> cells = targetCells();
+    if (cells.size() == 1 && m_panel->strip()->isBlock(cells.front().track, cells.front().frame)) {
+        repeatBlock(cells.front());
+        return;
+    }
+    std::set<int> tracks;
+    for (const animation_ops::FrameCell& c : cells)
+        tracks.insert(c.track);
+    const std::optional<int> times = askRepeatTimes(static_cast<int>(cells.size()), static_cast<int>(tracks.size()));
+    if (!times || !m_doc)
+        return;
+    const EditResult<> repeated = m_doc->repeatFrames(cells, *times);
+    if (!repeated && repeated.error() == EditError::TooManyLayers)  // its own text advises on a video
+        emit refused(
+            tr("That would make more layers than a file holds (%1): repeat fewer frames, or fewer times.").arg(file_limits::kMaxLayers));
+    else
+        report(repeated);
+}
+
 void AnimationController::deleteFrames(bool selection) {
     if (!m_doc)
         return;
@@ -303,7 +333,7 @@ void AnimationController::setTrackLocked(int track, bool locked) {
 }
 
 // Delete for the timeline: the selected clips go, else the selected frames of every track; a track with every frame selected,
-// keeping one, is cleared instead (Clear Track). One undo step.
+// keeping one, is cleared instead (Clear Track), but with a block among them they go, an empty frame left. One undo step.
 void AnimationController::deleteSelected() {
     if (!m_doc)
         return;
@@ -313,15 +343,22 @@ void AnimationController::deleteSelected() {
     }
     stop();
     report(m_doc->changeEachTrack(tr("Delete Frame"), targetCells(), [](DocumentState& s, std::vector<int> frames) {
-        return static_cast<int>(frames.size()) >= s.animation.frameCount() ? animation_ops::clearFrames(s, std::move(frames))
-                                                                           : animation_ops::deleteFrames(s, std::move(frames));
+        const bool clears = static_cast<int>(frames.size()) >= s.animation.frameCount() && !animation_ops::holdsBlock(s.animation, frames);
+        return clears ? animation_ops::clearFrames(s, std::move(frames)) : animation_ops::deleteFrames(s, std::move(frames));
     }));
 }
 
 void AnimationController::copyFrames() {
     if (!m_doc)
         return;
-    m_copiedFrames = m_doc->copyFrames(targetFrames());
+    keepCopied(m_doc->copyFrames(targetFrames()));
+}
+
+void AnimationController::keepCopied(animation_ops::CopiedFrames copied) {
+    m_copiedFrames = std::move(copied);
+    m_copiedComposites = {};
+    if (m_popup)
+        m_popup->setCanPaste(false);
 }
 
 void AnimationController::cutFrames() {
@@ -331,13 +368,18 @@ void AnimationController::cutFrames() {
     animation_ops::CopiedFrames copied = m_doc->copyFrames(targetFrames());
     const EditResult<> cut = m_doc->deleteFrames(targetFrames());
     if (cut)
-        m_copiedFrames = std::move(copied);
+        keepCopied(std::move(copied));
     report(cut);
 }
 
 void AnimationController::pasteFrames() {
     if (!m_doc)
         return;
+    if (!m_copiedComposites.composites.empty()) {
+        stop();
+        report(m_doc->pasteCompositesAt(m_copiedComposites, m_doc->animation().currentTrack, targetFrames().back() + 1));
+        return;
+    }
     if (m_copiedFrames.frames.empty()) {
         emit refused(tr("No frames have been copied."));
         return;
@@ -449,8 +491,8 @@ void AnimationController::togglePlay() {
     if (a.beat < first || a.beat > last || (!a.loop && a.beat >= last))
         m_playStartBeat = first;  // outside the play range, or at its end without a loop: from its start
     m_beat = m_playStartBeat;
+    m_doc->setPlaying(true);  // before the playhead moves: the Layers panel stays as it was when Play was pressed
     (void)m_doc->goToBeat(m_playStartBeat);  // at once, not at the first tick
-    m_doc->setPlaying(true);
     m_beat = m_playStartBeat;
     m_playClock.start();
     m_playTimer.start(std::max(1, static_cast<int>(1000.0 / (a.fps * a.view.speed) / 2)));
@@ -725,34 +767,10 @@ bool AnimationController::addVideoFile(Document* doc, const QString& file, Video
 bool AnimationController::readVideoPictures(const VideoFrames& pictures, const FfmpegTools& tools, const QString& file) {
     if (pictures.isCached())
         return true;
-    std::atomic<int> done{0};
-    std::atomic<int> total{0};
-    std::atomic<bool> cancel{false};
-    std::atomic<bool> finished{false};
     Result<int, QString> read = Result<int, QString>::failure({});
-    std::thread worker([&] {
-        read = pictures.extract(tools, [&](int n, int of) {
-            done = n;
-            total = of;
-            return !cancel.load();
-        });
-        finished = true;
-    });
-    QProgressDialog progress(tr("Reading the video …"), tr("Cancel"), 0, 0, m_parent);
-    progress.setWindowTitle(tr("Add Video"));
-    progress.setWindowModality(Qt::WindowModal);
-    progress.setMinimumDuration(kProgressShowsAfterMs);
-    while (!finished) {
-        progress.setMaximum(std::max(1, total.load()));
-        progress.setValue(std::min(done.load(), std::max(0, total.load() - 1)));
-        if (progress.wasCanceled())
-            cancel = true;
-        QApplication::processEvents(QEventLoop::AllEvents, kProgressEventsMs);
-        std::this_thread::sleep_for(std::chrono::milliseconds(kProgressPollMs));
-    }
-    worker.join();
-    progress.reset();
-    if (cancel)
+    const bool cancelled = runUnderProgress(m_parent, tr("Add Video"), tr("Reading the video …"), 0,
+                                            [&](const WorkProgress& progress) { read = pictures.extract(tools, progress); });
+    if (cancelled)
         return false;
     if (!read) {
         showError(tr("Add Video"), tr("“%1” could not be read.\n\n%2").arg(QFileInfo(file).fileName(), read.error()));
@@ -923,42 +941,20 @@ bool AnimationController::exportVideo() {
     if (QFileInfo(path).suffix().compare(QLatin1String("mp4"), Qt::CaseInsensitive) != 0)
         path += QStringLiteral(".mp4");
 
-    const DocumentState state = m_doc->state();  // tiles are shared and never change: safe to read on the worker
+    // Tiles are shared and never change: safe to read on the worker. With a composite open, the whole canvas is still exported.
+    const DocumentState state = wholeCanvas(*m_doc);
     const AnimationExportPlan plan = planAnimationExport(state.animation, m_doc->size());
     QTemporaryDir soundDir;
     const std::vector<SoundClip> heard = heardSounds(state.animation);
     const AudioPlan audio = soundClipsPlan(heard, gainsOf(state.animation, heard), state.animation.fps, plan.seconds(), soundDir.path());
     EncodeSettings settings;
     settings.output = path;
-    std::atomic<int> done{0};
-    std::atomic<bool> cancel{false};
-    std::atomic<bool> finished{false};
     AnimationExportResult result;
-    const FfmpegTools& tools = *ffmpeg;
     FrameReadAhead ahead;
-    std::thread worker([&] {
-        result = exportAnimation(
-            tools, plan, settings, audio, readingAhead(state, plan.beats, ahead),
-            [&](int n, int) {
-                done = n;
-                return !cancel.load();
-            });
-        finished = true;
-    });
-    const int total = static_cast<int>(plan.beats.size());
-    QProgressDialog progress(tr("Writing the video …"), tr("Cancel"), 0, total, m_parent);
-    progress.setWindowTitle(tr("Export Video"));
-    progress.setWindowModality(Qt::WindowModal);
-    progress.setMinimumDuration(kProgressShowsAfterMs);
-    while (!finished) {
-        progress.setValue(std::min(done.load(), std::max(0, total - 1)));
-        if (progress.wasCanceled())
-            cancel = true;
-        QApplication::processEvents(QEventLoop::AllEvents, kProgressEventsMs);
-        std::this_thread::sleep_for(std::chrono::milliseconds(kProgressPollMs));
-    }
-    worker.join();
-    progress.reset();
+    runUnderProgress(m_parent, tr("Export Video"), tr("Writing the video …"), static_cast<int>(plan.beats.size()),
+                     [&](const WorkProgress& progress) {
+                         result = exportAnimation(*ffmpeg, plan, settings, audio, readingAhead(state, plan.beats, ahead), progress);
+                     });
     if (result.cancelled) {
         emit message(tr("Export cancelled"));
         return false;
@@ -998,40 +994,18 @@ bool AnimationController::exportGif() {
         showError(tr("Export GIF"), tr("No folder for the GIF's pictures in %1.").arg(QDir::toNativeSeparators(cacheRoot)));
         return false;
     }
-    const DocumentState state = m_doc->state();  // tiles are shared and never change: safe to read on the worker
+    const DocumentState state = wholeCanvas(*m_doc);  // as exportVideo's
     const GifExportPlan plan = planGifExport(state.animation, m_doc->size(), *settings);
     std::vector<int> beats;
     for (const GifPicture& p : plan.pictures)
         beats.push_back(p.beat);
-    std::atomic<int> done{0};
-    std::atomic<int> total{static_cast<int>(plan.pictures.size()) + kGifFfmpegSteps};
-    std::atomic<bool> cancel{false};
-    std::atomic<bool> finished{false};
     AnimationExportResult result;
-    const FfmpegTools& tools = *ffmpeg;
     FrameReadAhead ahead;
-    std::thread worker([&] {
-        result = doodlebold::exportGif(tools, plan, *settings, path, work.path(), readingAhead(state, beats, ahead, settings->transparent),
-                           [&](int n, int of) {
-                               done = n;
-                               total = of;
-                               return !cancel.load();
-                           });
-        finished = true;
-    });
-    QProgressDialog progress(tr("Writing the GIF …"), tr("Cancel"), 0, total.load(), m_parent);
-    progress.setWindowTitle(tr("Export GIF"));
-    progress.setWindowModality(Qt::WindowModal);
-    progress.setMinimumDuration(kProgressShowsAfterMs);
-    while (!finished) {
-        progress.setValue(std::min(done.load(), std::max(0, total.load() - 1)));
-        if (progress.wasCanceled())
-            cancel = true;
-        QApplication::processEvents(QEventLoop::AllEvents, kProgressEventsMs);
-        std::this_thread::sleep_for(std::chrono::milliseconds(kProgressPollMs));
-    }
-    worker.join();
-    progress.reset();
+    runUnderProgress(m_parent, tr("Export GIF"), tr("Writing the GIF …"), static_cast<int>(plan.pictures.size()) + kGifFfmpegSteps,
+                     [&](const WorkProgress& progress) {
+                         result = doodlebold::exportGif(*ffmpeg, plan, *settings, path, work.path(),
+                                                        readingAhead(state, beats, ahead, settings->transparent), progress);
+                     });
     if (result.cancelled) {
         emit message(tr("Export cancelled"));
         return false;
@@ -1045,7 +1019,7 @@ bool AnimationController::exportGif() {
 }
 
 std::optional<GifExportSettings> AnimationController::askExportGif(const Document& doc) {
-    ExportGifDialog dialog(doc.animation(), doc.size(), m_parent);
+    ExportGifDialog dialog(wholeCanvas(doc).animation, doc.size(), m_parent);
     return dialog.exec() == QDialog::Accepted ? std::optional(dialog.settings()) : std::nullopt;
 }
 
@@ -1068,6 +1042,11 @@ std::optional<TimelineView> AnimationController::askOnionSkin(const TimelineView
 std::optional<int> AnimationController::askFrameCount() {
     AddFramesDialog dialog(m_parent);
     return dialog.exec() == QDialog::Accepted ? std::optional(dialog.count()) : std::nullopt;
+}
+
+std::optional<int> AnimationController::askRepeatTimes(int frames, int tracks) {
+    RepeatFramesDialog dialog(frames, tracks, m_parent);
+    return dialog.exec() == QDialog::Accepted ? std::optional(dialog.times()) : std::nullopt;
 }
 
 bool AnimationController::confirmKeepOnly(int frameCount, int currentFrame) {

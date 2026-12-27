@@ -27,6 +27,8 @@ add_library(doodlebold_core STATIC
   core/color/ColorAssetsStore.cpp core/color/ColorAssetsStore.h
   core/animation/Animation.cpp core/animation/Animation.h
   core/animation/AnimationOps.cpp core/animation/AnimationOps.h
+  core/animation/Composites.cpp core/animation/Composites.h
+  core/animation/StackFrames.cpp core/animation/StackFrames.h
   core/animation/FrameLayers.cpp core/animation/FrameLayers.h
   core/animation/FrameReadAhead.cpp core/animation/FrameReadAhead.h
   core/animation/FrameStore.cpp core/animation/FrameStore.h
@@ -42,6 +44,7 @@ add_library(doodlebold_core STATIC
   core/document/DocumentState.h
   core/document/EditError.cpp core/document/EditError.h
   core/document/NewCanvas.cpp core/document/NewCanvas.h
+  core/document/CanvasMemory.cpp core/document/CanvasMemory.h
   core/document/LayerOps.cpp core/document/LayerOps.h
   core/document/Clipboard.cpp core/document/Clipboard.h
   core/document/SelectionEdits.cpp core/document/SelectionEdits.h
@@ -85,12 +88,16 @@ add_library(doodlebold_core STATIC
   core/layers/LayerPaper.h
   core/layers/PaperEffect.h
   core/layers/LayerStack.cpp core/layers/LayerStack.h
+  core/layers/LayerStyles.cpp core/layers/LayerStyles.h
+  core/layers/StylePlanes.cpp core/layers/StylePlanes.h
+  core/layers/StyleRender.cpp core/layers/StyleRender.h
   core/paint/SelectionStrokeController.cpp core/paint/SelectionStrokeController.h
   core/paint/StrokeController.cpp core/paint/StrokeController.h
   core/paint/StrokeMemory.cpp core/paint/StrokeMemory.h
   core/paint/StrokeSmoother.cpp core/paint/StrokeSmoother.h
   core/paint/CloneStamp.cpp core/paint/CloneStamp.h
   core/paint/QuickShape.cpp core/paint/QuickShape.h
+  core/paint/ShapePreview.cpp core/paint/ShapePreview.h
   core/raster/Channel.h core/raster/TiledImage.cpp core/raster/TiledImage.h core/raster/TileSum.h
   core/stroke/EventBacklog.cpp core/stroke/EventBacklog.h
   core/stroke/PaintTimer.cpp core/stroke/PaintTimer.h
@@ -99,6 +106,7 @@ add_library(doodlebold_core STATIC
   core/stroke/RebuiltStroke.cpp core/stroke/RebuiltStroke.h
   core/stroke/RoundTip.cpp core/stroke/RoundTip.h
   core/stroke/PaperGrain.cpp core/stroke/PaperGrain.h
+  core/stroke/ShrunkPictures.cpp core/stroke/ShrunkPictures.h
   core/stroke/Bristles.cpp core/stroke/Bristles.h
   core/stroke/StampForm.cpp core/stroke/StampForm.h
   core/stroke/PressureCurve.cpp core/stroke/PressureCurve.h
@@ -109,6 +117,7 @@ add_library(doodlebold_core STATIC
   core/stroke/StrokeBuffer.cpp core/stroke/StrokeBuffer.h
   core/stroke/StrokePainter.h
   core/stroke/StrokeMerge.cpp core/stroke/StrokeMerge.h
+  core/stroke/StrokePasses.cpp core/stroke/StrokePasses.h
   core/stroke/StrokePath.cpp core/stroke/StrokePath.h
   core/stroke/StrokeRecording.cpp core/stroke/StrokeRecording.h
   core/stroke/StrokeReplay.cpp core/stroke/StrokeReplay.h
@@ -178,6 +187,9 @@ doodlebold_set_warnings(doodlebold_core)
 # -mfma: fused multiply-adds would move pixels (cmake/FloatingPoint.cmake).
 set_source_files_properties(core/stroke/DabTip.cpp core/stroke/StampTip.cpp core/stroke/StrokeMerge.cpp
   PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/arch:AVX2,-mavx2>")
+# The layer styles' planes, and laying them, are long plain loops, which GCC and Clang turn into AVX2 ones only at -O3 (MSVC does at its usual level).
+set_source_files_properties(core/layers/StylePlanes.cpp core/layers/StyleRender.cpp
+  PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/arch:AVX2,-mavx2$<SEMICOLON>-O3>")
 
 # doodlebold_ui: widgets. Platform-specific code lives only in platform/.
 add_library(doodlebold_ui STATIC
@@ -189,9 +201,19 @@ add_library(doodlebold_ui STATIC
   ui/MainWindowAnimation.cpp
   ui/MainWindowFrames.cpp
   ui/BulkChangeDialog.cpp ui/BulkChangeDialog.h
+  ui/BlendModeList.cpp ui/BlendModeList.h
+  ui/LayerStylesDialog.cpp ui/LayerStylesDialog.h
+  ui/PatternList.cpp ui/PatternList.h
   ui/CharacterLimit.cpp ui/CharacterLimit.h
   ui/animation/AnimationController.cpp ui/animation/AnimationController.h
   ui/animation/AnimationDialogs.cpp ui/animation/AnimationDialogs.h
+  ui/animation/ColourMenu.cpp ui/animation/ColourMenu.h
+  ui/animation/CompositeCommands.cpp
+  ui/animation/CompositeInk.cpp ui/animation/CompositeInk.h
+  ui/animation/CompositeList.cpp ui/animation/CompositeList.h
+  ui/animation/CompositePill.cpp ui/animation/CompositePill.h
+  ui/animation/CompositesPopup.cpp ui/animation/CompositesPopup.h
+  ui/animation/CompositeThumbnails.cpp ui/animation/CompositeThumbnails.h
   ui/animation/FrameStrip.cpp ui/animation/FrameStrip.h
   ui/animation/SoundPlayback.cpp ui/animation/SoundPlayback.h
   ui/animation/TimelinePanel.cpp ui/animation/TimelinePanel.h
@@ -218,7 +240,10 @@ add_library(doodlebold_ui STATIC
   ui/WindowFit.cpp ui/WindowFit.h
   ui/UiSize.cpp ui/UiSize.h
   ui/Components.cpp ui/Components.h
+  ui/FileDrop.h
+  ui/RowDrag.cpp ui/RowDrag.h
   ui/ButtonTips.cpp ui/ButtonTips.h
+  ui/PointingTip.cpp ui/PointingTip.h
   ui/QuickBar.cpp ui/QuickBar.h
   ui/FloatingLayerRenderer.cpp ui/FloatingLayerRenderer.h
   ui/CanvasPicture.cpp ui/CanvasPicture.h
@@ -266,6 +291,7 @@ add_library(doodlebold_ui STATIC
   ui/timelapse/TimelapseReplayView.cpp ui/timelapse/TimelapseReplayView.h
   ui/tools/CanvasTool.h
   ui/tools/CanvasCursor.cpp ui/tools/CanvasCursor.h
+  ui/tools/ShiftLine.cpp ui/tools/ShiftLine.h
   ui/tools/SelectionOverlay.cpp ui/tools/SelectionOverlay.h
   ui/tools/SelectionPenTool.cpp ui/tools/SelectionPenTool.h
   ui/tools/BucketTool.cpp ui/tools/BucketTool.h

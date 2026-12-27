@@ -39,4 +39,6 @@ SelectionMask composeOver(const SelectionMask& base, const SelectionMask& top);
 using Landing = std::function<SelectionMask(const SelectionMask& like, const std::vector<TileCoord>& tiles)>;
 SelectionMask carryMask(const SelectionMask& mask, const QRect& box, const std::function<SelectionMask(const SelectionMask&)>& move,
                         const Landing& landing);
+// carryMask's second half alone: `moved` laid where it lands over `out`, what the mask leaves.
+SelectionMask layCarried(SelectionMask out, const SelectionMask& moved, const Landing& landing);
 }

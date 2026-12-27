@@ -2,6 +2,7 @@
 
 #include "ui/Theme.h"
 
+#include <QColor>
 #include <QWidget>
 
 class QLabel;
@@ -26,6 +27,9 @@ public:
     // Extra room round the card, for a card at an edge of the window's panel area: the gap there is as wide as the gap between
     // two cards. The card and its content move in; the widget keeps its size.
     void setEdgeGap(const QMargins& gap);
+
+    // The card's edge in a colour of its own, wider: the timeline's, while it is a composite's. An invalid one is the usual edge.
+    void setOutline(const QColor& colour);
 
     void setCollapsible(bool collapsible);
     bool isCollapsed() const { return m_collapsed; }
@@ -52,6 +56,7 @@ private:
     QWidget* m_content;
     QLabel* m_title;
     QMargins m_edge;
+    QColor m_outline;
     bool m_collapsible = false;
     bool m_collapsed = false;
 };

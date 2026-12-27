@@ -269,9 +269,15 @@ void closeRunReport() {
     g_file = INVALID_HANDLE_VALUE;
 }
 
+// Of the main thread's stack, kept back for the handler: after a stack overflow it would otherwise have too little to write the report
+// with, and the program would end without one. As much as the signal handler's own stack elsewhere.
+constexpr ULONG kOverflowStackBytes = 64 * 1024;
+
 void catchCrashes() {
     g_mainThread = GetCurrentThreadId();
     g_started = GetTickCount64();
+    ULONG kept = kOverflowStackBytes;
+    SetThreadStackGuarantee(&kept);
     SetUnhandledExceptionFilter(onUnhandledException);
     AddVectoredExceptionHandler(1, onHeapCorruption);
 }

@@ -6,10 +6,15 @@
 #include "core/document/LayerOps.h"
 #include "core/effects/EffectJob.h"
 #include "core/effects/EffectSession.h"
+#include "core/io/DoodleFormat.h"
+#include "core/io/FileIo.h"
+#include "core/io/FileLimits.h"
 
+#include <QTemporaryDir>
 #include <QUndoStack>
 
 #include <chrono>
+#include <set>
 
 #include <gtest/gtest.h>
 
@@ -267,4 +272,172 @@ TEST(FrameCommands, OnEachTrackCoversAll) {
     ASSERT_TRUE(doc.setTrackLocked(upper, true));
     EXPECT_EQ(doc.changeEachTrack(QStringLiteral("Hold"), {{0, 0}, {upper, 0}}, hold).error(), EditError::TrackLocked);
     EXPECT_EQ(a.tracks[0].holdOf(0), 1) << "nothing changed";
+}
+
+namespace {
+
+// The colours of the layers "Lines" on the one track's frames, in order (none: no colour).
+std::vector<QColor> lineColours(const Document& doc) {
+    std::vector<QColor> out;
+    for (int f = 0; f < doc.frameCount(); ++f)
+        out.push_back(colourOf(doc, f, kLines));
+    return out;
+}
+
+std::vector<int> holdsOf(const AnimationTrack& t) {
+    std::vector<int> out;
+    for (int f = 0; f < t.frameCount(); ++f)
+        out.push_back(t.holdOf(f));
+    return out;
+}
+
+const QColor kRed(Qt::red);
+const QColor kGreen(Qt::green);
+const QColor kBlue(Qt::blue);
+const QColor kNone;
+
+}
+
+// Repeat …: three times plays the frames, then all their copies in order, twice; the copies keep the holds, and the playhead
+// goes to the first copy of the frame it was on.
+TEST(FrameCommands, RepeatKeepsOrderAndHolds) {
+    Document doc(kCanvas, Qt::white);
+    fourFrames(doc);
+    ASSERT_TRUE(doc.setFrameHold(1, 3));
+    ASSERT_TRUE(doc.repeatFrames(cells({1, 2}), 3));
+    EXPECT_EQ(lineColours(doc), (std::vector<QColor>{kNone, kRed, kGreen, kRed, kGreen, kRed, kGreen, kBlue}));
+    EXPECT_EQ(holdsOf(doc.animation().tracks[0]), (std::vector<int>{1, 3, 1, 3, 1, 3, 1, 1}));
+    EXPECT_EQ(doc.currentFrame(), 4) << "it was on the green frame";
+    EXPECT_EQ(doc.currentLayer()->props.name, kLines);
+    EXPECT_EQ(QColor::fromRgba(doc.projection().pixel(16, 16)), kGreen);
+}
+
+// The copies' layers have ids of their own, and painting one leaves the original and the other copy as they were.
+TEST(FrameCommands, RepeatedLayersAreTheirOwn) {
+    Document doc(kCanvas, Qt::white);
+    fourFrames(doc);
+    ASSERT_TRUE(doc.repeatFrames(cells({2}), 3));
+    std::set<LayerId> ids;
+    std::size_t layers = 0;
+    for (int f = 0; f < doc.frameCount(); ++f)
+        for (const LayerNode* n : animation_ops::ownLayers(doc.state(), f).nodes) {
+            ids.insert(n->props.id);
+            ++layers;
+        }
+    EXPECT_EQ(ids.size(), layers);
+    ASSERT_EQ(doc.currentFrame(), 3);
+    ASSERT_TRUE(doc.fillLayer(doc.currentLayerId(), Qt::yellow));
+    EXPECT_EQ(lineColours(doc), (std::vector<QColor>{kNone, kRed, kGreen, QColor(Qt::yellow), kGreen, kBlue}));
+}
+
+// Frames selected with gaps: only they are repeated, after the last of them.
+TEST(FrameCommands, RepeatSkipsTheGaps) {
+    Document doc(kCanvas, Qt::white);
+    fourFrames(doc);
+    ASSERT_TRUE(doc.repeatFrames(cells({3, 1}), 3));
+    EXPECT_EQ(lineColours(doc), (std::vector<QColor>{kNone, kRed, kGreen, kBlue, kRed, kBlue, kRed, kBlue}));
+    EXPECT_EQ(doc.currentFrame(), 4) << "the frame it was on isn't repeated: the first copy";
+}
+
+// Each track's own frames repeat after its last selected one, in one undo step; undo and redo bring it all back and again.
+TEST(FrameCommands, RepeatOnTwoTracksInOneStep) {
+    Document doc(kCanvas, Qt::white);
+    fourFrames(doc);
+    const EditResult<int> added = doc.addTrack();
+    ASSERT_TRUE(added);
+    const int upper = added.value();
+    ASSERT_TRUE(doc.newFrame());
+    ASSERT_TRUE(doc.setFrameHold(1, 5));
+    ASSERT_TRUE(doc.goToCell(0, 2));
+    const int steps = doc.undoStack()->count();
+    ASSERT_TRUE(doc.repeatFrames({{0, 1}, {0, 2}, {upper, 0}, {upper, 1}}, 3));
+    EXPECT_EQ(doc.undoStack()->count(), steps + 1);
+    const auto repeated = [&] {
+        EXPECT_EQ(lineColours(doc), (std::vector<QColor>{kNone, kRed, kGreen, kRed, kGreen, kRed, kGreen, kBlue}));
+        EXPECT_EQ(holdsOf(doc.animation().tracks[static_cast<std::size_t>(upper)]), (std::vector<int>{1, 5, 1, 5, 1, 5}));
+        EXPECT_EQ(doc.animation().currentTrack, 0);
+        EXPECT_EQ(doc.currentFrame(), 4);
+    };
+    repeated();
+    ASSERT_TRUE(doc.undo());
+    EXPECT_EQ(lineColours(doc), (std::vector<QColor>{kNone, kRed, kGreen, kBlue}));
+    EXPECT_EQ(holdsOf(doc.animation().tracks[static_cast<std::size_t>(upper)]), (std::vector<int>{1, 5}));
+    EXPECT_EQ(doc.currentFrame(), 2);
+    ASSERT_TRUE(doc.redo());
+    repeated();
+}
+
+// A background held Always under a walk, both repeated: each copy holds as long as the background showed, a plain hold as
+// Duplicate's copy is, so the two tracks still end together.
+TEST(FrameCommands, RepeatOfHoldAlwaysInStep) {
+    Document doc(kCanvas, Qt::white);
+    fourFrames(doc);
+    const EditResult<int> added = doc.addTrack();
+    ASSERT_TRUE(added);
+    const int upper = added.value();
+    ASSERT_TRUE(doc.setHoldAlways(0, true));
+    const auto background = [&] { return doc.animation().tracks[static_cast<std::size_t>(upper)]; };
+    ASSERT_EQ(background().holdOf(0), 4);
+    ASSERT_TRUE(doc.repeatFrames({{0, 0}, {0, 1}, {0, 2}, {0, 3}, {upper, 0}}, 3));
+    EXPECT_EQ(doc.animation().tracks[0].totalBeats(), 12);
+    EXPECT_EQ(holdsOf(background()), (std::vector<int>{4, 4, 4}));
+    EXPECT_FALSE(background().frames.back().holdAlways);
+}
+
+// A locked track among the selected ones refuses the whole repeat, as it does Duplicate.
+TEST(FrameCommands, RepeatOnLockedTrackFails) {
+    Document doc(kCanvas, Qt::white);
+    fourFrames(doc);
+    const EditResult<int> added = doc.addTrack();
+    ASSERT_TRUE(added);
+    const int upper = added.value();
+    ASSERT_TRUE(doc.setTrackLocked(upper, true));
+    ASSERT_TRUE(doc.goToCell(0, 2));
+    const int steps = doc.undoStack()->count();
+    EXPECT_EQ(doc.repeatFrames({{0, 1}, {upper, 0}}, 3).error(), EditError::TrackLocked);
+    EXPECT_EQ(doc.frameCount(), 4);
+    EXPECT_EQ(doc.undoStack()->count(), steps);
+}
+
+// The most repeats a file's layer limit leaves room for are made; one more is refused with the canvas as it was. The layers
+// counted are those of every selected track, inside folders too, at the playhead and away from it.
+TEST(FrameCommands, RepeatStopsAtTheLayerLimit) {
+    Document doc(kCanvas, Qt::white);
+    fourFrames(doc);
+    const EditResult<int> added = doc.addTrack();
+    ASSERT_TRUE(added);
+    const int upper = added.value();
+    ASSERT_TRUE(doc.goToCell(0, 1));
+    ASSERT_TRUE(doc.addFolder());
+    ASSERT_TRUE(doc.addLayer());
+    const std::vector<animation_ops::FrameCell> chosen = {{0, 1}, {0, 3}, {upper, 0}};
+    constexpr int kChosenLayers = 4 + 2 + 1;  // the frame with a folder and a layer more, one of two layers, the new track's one
+    const int before = animation_ops::layersAndFolders(doc.state());
+    const int most = 1 + (file_limits::kMaxLayers - before) / kChosenLayers;
+    const int steps = doc.undoStack()->count();
+    const EditResult<> refused = doc.repeatFrames(chosen, most + 1);
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(refused.error(), EditError::TooManyLayers);
+    EXPECT_EQ(doc.frameCount(), 4);
+    EXPECT_EQ(animation_ops::layersAndFolders(doc.state()), before);
+    EXPECT_EQ(doc.undoStack()->count(), steps);
+    ASSERT_TRUE(doc.repeatFrames(chosen, most));
+    EXPECT_EQ(animation_ops::layersAndFolders(doc.state()), before + (most - 1) * kChosenLayers);
+}
+
+// A repeated animation saved and opened again has every copy, with its drawing and hold.
+TEST(FrameCommands, RepeatSavesAndReopens) {
+    Document doc(kCanvas, Qt::white);
+    fourFrames(doc);
+    ASSERT_TRUE(doc.setFrameHold(1, 3));
+    ASSERT_TRUE(doc.repeatFrames(cells({1, 2}), 3));
+    const QTemporaryDir folder;
+    ASSERT_TRUE(folder.isValid());
+    const QString path = folder.filePath(QStringLiteral("repeated.doodle"));
+    ASSERT_TRUE(io::saveFile(doc.content(), path, DoodleFormat()));
+    auto opened = io::loadFile(path);
+    ASSERT_TRUE(opened);
+    const Document again(std::move(opened.value().content));
+    EXPECT_EQ(lineColours(again), lineColours(doc));
+    EXPECT_EQ(holdsOf(again.animation().tracks[0]), holdsOf(doc.animation().tracks[0]));
 }

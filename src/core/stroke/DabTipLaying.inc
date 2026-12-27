@@ -42,9 +42,8 @@ bool DabPainter::writesWhole(const Dab& dab, TileCoord coord, Reach& reach) cons
     if (!reach.keepsUnderAsPixels && !reach.allReached) {  // the Brush's under is the layer's as it was, so a new pixel reads nothing here
         const auto positive = [](float v) { return v > 0.0f; };
         if (reach.gridCell == 1 ? !std::all_of(reach.gridValue.begin(), reach.gridValue.end(), positive)
-                                : reach.gridCell == 0 && reach.markerCell == 0 &&
-                                      !std::all_of((marker || blur ? reach.held : reach.value).begin(),
-                                                   (marker || blur ? reach.held : reach.value).end(), positive))
+                                : reach.gridCell == 0 && !std::all_of((marker || blur ? reach.held : reach.value).begin(),
+                                                                      (marker || blur ? reach.held : reach.value).end(), positive))
             return false;
         reach.allReached = true;  // these only ever grow; a coarser grid's record keeps what's under from the start
     }
@@ -63,6 +62,12 @@ bool DabPainter::writesWhole(const Dab& dab, TileCoord coord, Reach& reach) cons
             return true;
     }
     return false;
+}
+
+std::unique_ptr<DabPainter::Reach> DabPainter::newReach(TileCoord coord) const {
+    return std::make_unique<Reach>(keepsUnderAsPixels(), m_mixing.kind != TipMixing::Kind::Blur,
+                                   m_mixing.passLength > 0.0 || m_mixing.outlineAlongPath, m_before.tile(coord.x, coord.y),
+                                   underCanStayEmpty(coord), m_gridCell, keepsWhole());
 }
 
 std::vector<DabPainter::Laying> DabPainter::layingsFor(const QRect& wanted, bool onlyReached, const Dab* dab) {
@@ -94,9 +99,7 @@ std::vector<DabPainter::Laying> DabPainter::layingsFor(const QRect& wanted, bool
     const auto makeOne = [&](int i) {
         if (i < static_cast<int>(fresh.size())) {
             const auto& [slot, coord] = fresh[static_cast<std::size_t>(i)];
-            *slot = std::make_unique<Reach>(keepsUnderAsPixels(), m_mixing.kind != TipMixing::Kind::Blur,
-                                            m_mixing.passLength > 0.0 || m_mixing.outlineAlongPath, m_before.tile(coord.x, coord.y),
-                                            underCanStayEmpty(coord), m_gridCell, m_markerCell, keepsWhole());
+            *slot = newReach(coord);
             return;
         }
         Copy& copy = copies[static_cast<std::size_t>(i) - fresh.size()];
@@ -309,9 +312,9 @@ std::pair<int, int> DabPainter::laysOnRow(int y) const {
     return {static_cast<int>(std::floor(left)) - 1, static_cast<int>(std::ceil(right)) + 1};
 }
 
-void DabPainter::prepareRows(const Dab& dab, float widen) {
-    m_rowsTop = dab.area.top();
-    m_rows.assign(static_cast<std::size_t>(dab.area.height()), RowReach{});
+void DabPainter::prepareRows(int top, int bottom, float widen) {
+    m_rowsTop = top;
+    m_rows.assign(static_cast<std::size_t>(bottom - top + 1), RowReach{});
     const auto one = [&](int i) {
         const int y = m_rowsTop + i;
         RowReach& row = m_rows[static_cast<std::size_t>(i)];

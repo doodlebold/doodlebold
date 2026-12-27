@@ -198,7 +198,7 @@ double pixelsPerInch(int dotsPerMeter) {
 TiledImage mergedLayer(const DocumentContent& content) {
     const auto& kids = content.state.layers.root().children;
     if (kids.size() == 1 && !kids[0].isFolder() && kids[0].props.visible && kids[0].props.mode == BlendMode::Normal &&
-        kids[0].props.opacity == 100 && !kids[0].props.paper.shows())
+        kids[0].props.opacity == 100 && !kids[0].props.paper.shows() && !kids[0].props.styles.shows())
         return kids[0].pixels;
     std::vector<const LayerNode*> nodes;
     nodes.reserve(kids.size());

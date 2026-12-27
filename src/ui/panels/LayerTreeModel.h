@@ -38,6 +38,7 @@ public:
         MaskThumbRole,
         MaskTargetRole,
         PaperRole,
+        StylesRole,  // whether the layer shows a layer style
     };
 
     static constexpr Theme::Px kThumbSize{40};  // component metric: a layer's thumbnail

@@ -29,9 +29,7 @@ constexpr double kRightAngleSlack = 20.0;  // degrees
 constexpr double kSameSides = 0.12;        // the difference that still makes a Square or a Circle
 constexpr double kUprightSlack = 8.0;      // degrees off upright that become upright
 constexpr int kMostCorners = 12;
-constexpr double kPolygonSampleSpacing = 4.0;
 constexpr double kOvalSampleSpacing = 2.0;
-constexpr int kMaximumSamples = 4000;
 
 using Points = std::vector<QPointF>;
 
@@ -460,7 +458,7 @@ std::vector<QPointF> shapeOutline(const QuickShape& shape) {
     if (shape.kind == QuickShapeKind::Circle || shape.kind == QuickShapeKind::Oval) {
         const double a = shape.width / 2.0, b = shape.height / 2.0;
         const double around = kPi * (3.0 * (a + b) - std::sqrt((3.0 * a + b) * (a + 3.0 * b)));
-        const int count = std::clamp(int(around / kOvalSampleSpacing), 16, kMaximumSamples);
+        const int count = std::clamp(int(around / kOvalSampleSpacing), 16, kMostLineSamples);
         const double from = maths::atan2(shape.start.y(), shape.start.x());
         for (int i = 0; i <= count; ++i) {
             const double t = from + (shape.reversed ? -1.0 : 1.0) * i * 2.0 * kPi / count;
@@ -485,7 +483,7 @@ std::vector<QPointF> shapeOutline(const QuickShape& shape) {
     double around = 0.0;
     for (std::size_t i = 0; i < corners.size(); ++i)
         around += length(corners[(i + 1) % corners.size()] - corners[i]);
-    const double spacing = std::max(kPolygonSampleSpacing, around / kMaximumSamples);
+    const double spacing = std::max(kStraightSampleSpacing, around / kMostLineSamples);
     for (std::size_t i = 0; i < corners.size(); ++i) {
         const QPointF a = corners[i], b = corners[(i + 1) % corners.size()];
         const int steps = std::max(1, int(length(b - a) / spacing));
@@ -524,6 +522,30 @@ std::vector<InputSample> shapeSamples(const QuickShape& shape, const std::vector
         s.tiltY = stroke[at].tiltY + (stroke[next].tiltY - stroke[at].tiltY) * t;
         s.tangentialPressure = stroke[at].tangentialPressure + (stroke[next].tangentialPressure - stroke[at].tangentialPressure) * t;
         out.push_back(s);
+    }
+    return out;
+}
+
+std::vector<InputSample> glideSamples(const std::vector<InputSample>& from, const std::vector<InputSample>& to, double share) {
+    if (from.empty())
+        return to;
+    const auto lengths = [](const std::vector<InputSample>& path) {
+        std::vector<double> along(path.size(), 0.0);
+        for (std::size_t i = 1; i < path.size(); ++i)
+            along[i] = along[i - 1] + length(path[i].pos - path[i - 1].pos);
+        return along;
+    };
+    const std::vector<double> there = lengths(from), here = lengths(to);
+    std::vector<InputSample> out = to;
+    std::size_t at = 0;
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        const double wanted = here.back() > 0.0 ? here[i] / here.back() * there.back() : 0.0;
+        while (at + 2 < from.size() && there[at + 1] < wanted)
+            ++at;
+        const std::size_t next = std::min(at + 1, from.size() - 1);
+        const double span = there[next] - there[at], t = span > 0.0 ? std::clamp((wanted - there[at]) / span, 0.0, 1.0) : 0.0;
+        const QPointF start = from[at].pos + (from[next].pos - from[at].pos) * t;
+        out[i].pos = start + (to[i].pos - start) * share;
     }
     return out;
 }

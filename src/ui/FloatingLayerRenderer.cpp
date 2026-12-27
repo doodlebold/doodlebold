@@ -2,6 +2,8 @@
 
 #include "core/view/MipmapChain.h"
 
+#include <QLineF>
+#include <QMargins>
 #include <QMatrix3x3>
 #include <QOpenGLContext>
 #include <QOpenGLExtraFunctions>
@@ -83,8 +85,13 @@ void main() {
 // S-curve's tight bends, where the ring didn't reach the curve (16: 123 and 55, as at any edge); the kernel qualities were the same
 // either way. 16 keeps a 3000 px warp's mesh to about 35 000 pieces, 3.4 MB a drag step.
 constexpr double kPreviewPieceSpan = 16.0;
-// The most points a warp's grid has, (Warp::kMostCells + 1)², the length of the shader's array of them.
-constexpr int kMostWarpPoints = (transform::Warp::kMostCells + 1) * (transform::Warp::kMostCells + 1);
+// Cells a warp's grid gets past each side of the box, for what the styles draw there (carriedPast). One: the default grid's cell is a
+// third of the box, more than styles reach at ordinary sizes, and every one more makes the shader's array of points longer. What
+// reaches farther is cut off there until the drag pauses.
+constexpr int kStyledCells = 1;
+// The most points a warp's grid has with those cells, the length of the shader's array of them.
+constexpr int kMostWarpSide = transform::Warp::kMostCells + 2 * kStyledCells + 1;
+constexpr int kMostWarpPoints = kMostWarpSide * kMostWarpSide;
 
 // The kernels the shader weighs with, one row each in the kernel texture, as Resample.cpp's tables. Bilinear has none: the texture
 // unit's own filtering is bilinear.
@@ -113,6 +120,8 @@ uniform vec2 warpPiece;  // a mesh piece's side in the unit square
 uniform float warpTension;  // transform::kWarpTension
 uniform int newtonSteps;    // transform::kWarpNewtonSteps
 uniform sampler2D source;
+uniform vec2 shownFrom;  // where the source starts in the unit square, and its size there: past the square with styles round the box
+uniform vec2 shownSize;
 uniform int quality;  // ShaderReads
 const int kReadsNearest = 0, kReadsLinear = 1;
 uniform sampler2D kernels;
@@ -315,14 +324,15 @@ vec2 onSurface(vec2 start, vec2 p) {
 const float kMagnified = 1.001;
 
 void main() {
-    vec2 uv;
+    vec2 place;  // in the unit square
     float cov = 1.0;
     if (meshed) {
-        uv = onSurface(meshUv, docPos);
-    } else if (!inverseMap(docPos, uv)) {
-        uv = vec2(0.5);
+        place = onSurface(meshUv, docPos);
+    } else if (!inverseMap(docPos, place)) {
+        place = vec2(0.5);
         cov = 0.0;
     }
+    vec2 uv = (place - shownFrom) / shownSize;  // in the source
     // Derivatives first, while every fragment of a quad runs the same code.
     vec2 fw = max(fwidth(uv), vec2(1e-6));
     vec2 du = dFdx(uv), dv = dFdy(uv);
@@ -342,15 +352,42 @@ void main() {
         if (docPerScreen <= kMagnified) {
             du /= docPerScreen, dv /= docPerScreen;
             if (meshed)
-                uv = onSurface(uv, floor(docPos) + 0.5);
-            else if (!inverseMap(floor(docPos) + 0.5, uv))
+                place = onSurface(place, floor(docPos) + 0.5);
+            else if (!inverseMap(floor(docPos) + 0.5, place))
                 cov = 0.0;
+            uv = (place - shownFrom) / shownSize;
         }
         vec2 step = vec2(length(vec2(du.x, dv.x)), length(vec2(du.y, dv.y))) * vec2(textureSize(source, 0));
         c = quality == kReadsLinear ? textureGrad(source, uv, du, dv) : weighed(uv, step);
     }
     color = c * (cov * opacity);
 })";
+
+// The warp with kStyledCells more on each side, their points carried straight on from the grid's end. The surface over the box stays the
+// very same: past its ends WarpSurface takes a missing point to be exactly there.
+transform::Warp carriedPast(const transform::Warp& warp) {
+    const int n = warp.cells;
+    transform::Warp out;
+    out.cells = n + 2 * kStyledCells;
+    const auto along = [n](int i, const auto& pointAt) -> QPointF {
+        if (i < 0)
+            return pointAt(0) + double(-i) * (pointAt(0) - pointAt(1));
+        if (i > n)
+            return pointAt(n) + double(i - n) * (pointAt(n) - pointAt(n - 1));
+        return pointAt(i);
+    };
+    for (int j = -kStyledCells; j <= n + kStyledCells; ++j)
+        for (int i = -kStyledCells; i <= n + kStyledCells; ++i)
+            out.point.push_back(along(j, [&](int row) { return along(i, [&](int column) { return warp.at(column, row); }); }));
+    return out;
+}
+
+// How far past the quad's outline what lies `reach` past the box lands, in destination pixels: by its longest sides' scale.
+double landedReach(const QRect& box, const transform::Quad& quad, const QMargins& reach) {
+    const auto side = [&](std::size_t i) { return QLineF(quad.corner[i], quad.corner[(i + 1) % quad.corner.size()]).length(); };
+    return std::max(reach.left(), reach.right()) * std::max(side(0), side(2)) / box.width() +
+           std::max(reach.top(), reach.bottom()) * std::max(side(1), side(3)) / box.height();
+}
 }
 
 FloatingLayerRenderer::~FloatingLayerRenderer() = default;
@@ -456,11 +493,12 @@ void FloatingLayerRenderer::load(const void* owner, const FloatingPreview& previ
     m_owner = owner;
     m_docSize = preview.below.size();
     m_box = preview.box;
+    m_shown = preview.shown();
     m_opacity = preview.opacity;
     m_below = upload(*this, preview.below, m_texStorage, preview.below.size(), QPoint());
     m_above = upload(*this, preview.above, m_texStorage, preview.above.size(), QPoint());
-    // The box's size, with the lifted pixels' own rectangle in it, so the shader samples it as the whole box.
-    m_source = upload(*this, preview.source, m_texStorage, preview.box.size(), preview.sourceRect.topLeft() - preview.box.topLeft());
+    // The size of all it shows, with the pixels' own rectangle in it, so the shader samples it as the whole.
+    m_source = upload(*this, preview.source, m_texStorage, m_shown.size(), preview.sourceRect.topLeft() - m_shown.topLeft());
 }
 
 void FloatingLayerRenderer::unload() {
@@ -495,6 +533,11 @@ void FloatingLayerRenderer::drawFloating(const QMatrix4x4& docToClip, const tran
         x0 = std::min<double>(x0, reach.left()), x1 = std::max<double>(x1, reach.right() + 1);
         y0 = std::min<double>(y0, reach.top()), y1 = std::max<double>(y1, reach.bottom() + 1);
     }
+    // A box that isn't convex folds past its outline, so what the styles draw there waits for the drag's pause.
+    const QMargins reach(m_box.left() - m_shown.left(), m_box.top() - m_shown.top(), m_shown.right() - m_box.right(),
+                         m_shown.bottom() - m_box.bottom());
+    const double past = transform::isConvex(quad) ? landedReach(m_box, quad, reach) : 0.0;
+    x0 -= past, y0 -= past, x1 += past, y1 += past;
     x0 = std::max(0.0, std::floor(x0) - 2), y0 = std::max(0.0, std::floor(y0) - 2);
     x1 = std::min<double>(m_docSize.width(), std::ceil(x1) + 2), y1 = std::min<double>(m_docSize.height(), std::ceil(y1) + 2);
     if (x1 <= x0 || y1 <= y0)
@@ -507,10 +550,10 @@ void FloatingLayerRenderer::drawFloating(const QMatrix4x4& docToClip, const tran
         return QMatrix3x3(v);
     }();
 
-    beginDraw(docToClip, quality);
+    beginDraw(docToClip, quality, m_box);
     m_program->setUniformValue("meshed", false);
     m_program->setUniformValue("bounds", QVector4D(float(x0), float(y0), float(x1), float(y1)));
-    m_program->setUniformValue("outlineBand", float(transform::outlineBand(m_box, quad, quality)));
+    m_program->setUniformValue("outlineBand", float(transform::outlineBand(m_box, quad, quality) + past));
     m_program->setUniformValue("a", QVector2D(float(a.x()), float(a.y())));
     m_program->setUniformValue("e", QVector2D(float(e.x()), float(e.y())));
     m_program->setUniformValue("f", QVector2D(float(f.x()), float(f.y())));
@@ -523,14 +566,21 @@ void FloatingLayerRenderer::drawFloating(const QMatrix4x4& docToClip, const tran
     endDraw();
 }
 
-void FloatingLayerRenderer::drawFloating(const QMatrix4x4& docToClip, const transform::Warp& warp, transform::Interpolation quality) {
+void FloatingLayerRenderer::drawFloating(const QMatrix4x4& docToClip, const transform::Warp& boxed, transform::Interpolation quality) {
     if (!m_ready || !m_source || m_opacity <= 0.0)
         return;
-    const transform::WarpTriangles mesh = transform::warpTriangles(m_box, warp, quality, kPreviewPieceSpan);
+    const bool styledPast = m_shown != m_box;
+    const transform::Warp warp = styledPast ? carriedPast(boxed) : boxed;
+    QRectF square = m_box;
+    if (styledPast) {
+        const double across = square.width() * kStyledCells / boxed.cells, down = square.height() * kStyledCells / boxed.cells;
+        square.adjust(-across, -down, across, down);
+    }
+    const transform::WarpTriangles mesh = transform::warpTriangles(square.toAlignedRect(), warp, quality, kPreviewPieceSpan);
     std::vector<QVector2D> points;
     for (const QPointF& p : warp.point)
         points.emplace_back(float(p.x()), float(p.y()));
-    beginDraw(docToClip, quality);
+    beginDraw(docToClip, quality, square);
     m_program->setUniformValue("meshed", true);
     m_program->setUniformValueArray("warpPoints", points.data(), int(points.size()));
     m_program->setUniformValue("warpCells", warp.cells);
@@ -551,7 +601,7 @@ void FloatingLayerRenderer::drawFloating(const QMatrix4x4& docToClip, const tran
     endDraw();
 }
 
-void FloatingLayerRenderer::beginDraw(const QMatrix4x4& docToClip, transform::Interpolation quality) {
+void FloatingLayerRenderer::beginDraw(const QMatrix4x4& docToClip, transform::Interpolation quality, const QRectF& square) {
     const ShaderReads reads = quality == transform::Interpolation::Nearest    ? ShaderReads::Nearest
                               : quality == transform::Interpolation::Bilinear ? ShaderReads::Linear
                                                                               : ShaderReads::Kernel;
@@ -577,7 +627,11 @@ void FloatingLayerRenderer::beginDraw(const QMatrix4x4& docToClip, transform::In
     m_program->setUniformValue("kernelRow", row.row);
     m_program->setUniformValue("kernelRadius", float(row.radius));
     m_program->setUniformValue("kernelSamples", float(row.perSourcePixel));
-    m_program->setUniformValue("topLevel", MipmapChain::levelsAfter(m_box.size()));
+    m_program->setUniformValue("topLevel", MipmapChain::levelsAfter(m_shown.size()));
+    const QRectF shown = m_shown;
+    m_program->setUniformValue("shownFrom", QVector2D(float((shown.left() - square.left()) / square.width()),
+                                                      float((shown.top() - square.top()) / square.height())));
+    m_program->setUniformValue("shownSize", QVector2D(float(shown.width() / square.width()), float(shown.height() / square.height())));
     m_program->setUniformValue("docSize", QVector2D(float(m_docSize.width()), float(m_docSize.height())));
     m_program->setUniformValue("opacity", float(m_opacity));
 }

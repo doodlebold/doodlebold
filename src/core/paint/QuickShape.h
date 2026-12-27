@@ -10,6 +10,13 @@
 
 namespace doodlebold {
 
+// px between the pen samples of a straight line Doodlebold draws itself (a shape's sides, the Shift line). The Marker, Water Color and
+// the Brush lay their paint by the event, so with a sample at each end alone they wouldn't paint as they do under a hand; 4 px is a
+// hand's at about 800 px/s on a tablet that sends 200 events a second.
+inline constexpr double kStraightSampleSpacing = 4.0;
+// and the most samples such a line has; a longer one's lie further apart, so its end can be anywhere.
+inline constexpr int kMostLineSamples = 4000;
+
 enum class QuickShapeKind {
     Triangle,
     Square,
@@ -45,6 +52,8 @@ std::vector<QPointF> shapeOutline(const QuickShape& shape);
 
 // The shape's line as pen samples, each with the pressure and tilt of the stroke at the same part of its length.
 std::vector<InputSample> shapeSamples(const QuickShape& shape, const std::vector<InputSample>& stroke);
+// `to`'s samples on their way from another path, `share` of it done: each comes from as far along `from` as it lies along `to`.
+std::vector<InputSample> glideSamples(const std::vector<InputSample>& from, const std::vector<InputSample>& to, double share);
 
 // The same box as another kind. A regular polygon has `polygonCorners` corners.
 QuickShape convertShape(const QuickShape& shape, QuickShapeKind kind, int polygonCorners);

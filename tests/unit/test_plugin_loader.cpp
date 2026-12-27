@@ -587,7 +587,7 @@ TEST(PluginLoader, PlaneTakesBudgetFirst) {
     struct BudgetOf {
         explicit BudgetOf(std::int64_t bytes) { file_limits::decodeBudgetOverride() = bytes; }
         ~BudgetOf() { file_limits::decodeBudgetOverride() = 0; }
-    } small(kSmallBudget);
+    } smallBudget(kSmallBudget);
     const auto loaded = io::loadFile(path, *registry);
     ASSERT_FALSE(loaded.ok());
     EXPECT_EQ(loaded.error().kind, FileError::Kind::TooLarge);

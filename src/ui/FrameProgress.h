@@ -13,9 +13,9 @@ namespace doodlebold {
 // How long an edit on every frame runs before its progress shows, ms: Export Video's (AnimationController), so a short edit, or
 // one on a picture, never flashes a dialog.
 inline constexpr int kProgressShowsAfterMs = 300;
-// While a worker thread does the work under such a progress bar (Export Video, reading a video's pictures): how long the window
-// handles its events each turn, and how long it then waits before looking at the worker again, ms. Export Video's: the bar and
-// Cancel stay responsive while the worker keeps the cores.
+// While a worker thread does the work under such a progress bar (runUnderProgress): how long the window handles its events each turn,
+// and how long it then waits before looking at the worker again, ms. Export Video's: the bar and Cancel stay responsive while the worker
+// keeps the cores.
 inline constexpr int kProgressEventsMs = 30;
 inline constexpr int kProgressPollMs = 15;
 
@@ -36,4 +36,11 @@ EditResult<> withFrameProgress(QWidget* parent, const QString& title, const QStr
                                const std::function<EditResult<>(const Document::FrameProgress&)>& edit,
                                FrameCancel cancel = FrameCancel::LeavesCanvas);
 
+// Told how far work on a thread is, `done` of `total`; answers false once it must stop.
+using WorkProgress = std::function<bool(int done, int total)>;
+// Runs `work` on a thread of its own and waits for it, the window handling its events meanwhile (Export Video, GIF and Timelapse, reading a
+// video's pictures): under a window-modal progress bar saying `doing`, with Cancel, shown once it has run kProgressShowsAfterMs. The bar
+// counts to `total` (0: not known yet) until the work tells another. Returns whether Cancel was pressed.
+bool runUnderProgress(QWidget* parent, const QString& title, const QString& doing, int total,
+                      const std::function<void(const WorkProgress&)>& work);
 }

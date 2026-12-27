@@ -1,5 +1,6 @@
 #include "../unit/FfmpegTestSupport.h"
 #include "../unit/GifTestSupport.h"
+#include "ProgressCancel.h"
 #include "ScreenshotSupport.h"
 
 #include "core/animation/AnimationGif.h"
@@ -17,7 +18,9 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QDir>
 #include <QDoubleSpinBox>
+#include <QFile>
 #include <QImageReader>
 #include <QLabel>
 #include <QPushButton>
@@ -360,6 +363,83 @@ TEST(GifExportUi, ExportedGifOpensAgain) {
     // The pictures' folder in the cache is gone with the export.
     const QDir cache(QStandardPaths::writableLocation(QStandardPaths::CacheLocation));
     EXPECT_TRUE(cache.entryList({QStringLiteral("gif-export-*")}, QDir::Dirs).isEmpty());
+    controller.setDocument(nullptr);
+}
+
+// Cancel on Export GIF's progress stops the export: no part of a file is left beside it or in the cache, it is no error, and the canvas can
+// be exported again.
+TEST(GifExportUi, CancelStopsTheGifExport) {
+    if (!test::systemFfmpeg())
+        GTEST_SKIP() << "no FFmpeg on this machine";
+    QStandardPaths::setTestModeEnabled(true);
+    QTemporaryDir dir;
+    TimelinePanel panel;
+    ScriptedGifExport controller(&panel, [](bool) { return test::systemFfmpeg(); }, nullptr);
+    Document doc(QSize(32, 24), Qt::white);
+    ASSERT_TRUE(doc.newFrame());
+    ASSERT_TRUE(doc.fillLayer(doc.currentLayerId(), QColor(30, 30, 200)));
+    ASSERT_TRUE(doc.makeComposite({{0, 0}, {0, 1}}));
+    ASSERT_TRUE(doc.setFramesHold({0}, AnimationFrame::kMaxBlockBeats));  // seconds of writing: Cancel comes long before the end
+    controller.setDocument(&doc);
+    QStringList messages;
+    QObject::connect(&controller, &AnimationController::message, [&](const QString& text) { messages << text; });
+    GifExportSettings s;
+    s.fps = doc.animation().fps;
+    controller.settings = s;
+    controller.path = dir.filePath(QStringLiteral("anim.gif"));
+    {
+        const test::ProgressCancel cancel(controller.path);
+        EXPECT_FALSE(controller.exportGif());
+        EXPECT_TRUE(cancel.pressed);
+        EXPECT_EQ(cancel.title, QStringLiteral("Export GIF"));
+        EXPECT_EQ(cancel.text, QStringLiteral("Writing the GIF …"));
+    }
+    EXPECT_EQ(messages, QStringList{QStringLiteral("Export cancelled")});
+    EXPECT_TRUE(controller.errors.isEmpty());
+    EXPECT_TRUE(QDir(dir.path()).isEmpty()) << "part of a file was left";
+    const QDir cache(QStandardPaths::writableLocation(QStandardPaths::CacheLocation));
+    EXPECT_TRUE(cache.entryList({QStringLiteral("gif-export-*")}, QDir::Dirs).isEmpty());
+    ASSERT_TRUE(doc.setFramesHold({0}, 2));
+    EXPECT_TRUE(controller.exportGif()) << controller.errors.join(QLatin1Char('\n')).toStdString();
+    controller.setDocument(nullptr);
+}
+
+// With a composite open the whole canvas is still what is written: the same file, open or closed.
+TEST(GifExportUi, AnOpenCompositeExportsTheCanvas) {
+    if (!test::systemFfmpeg())
+        GTEST_SKIP() << "no FFmpeg on this machine";
+    QStandardPaths::setTestModeEnabled(true);
+    QTemporaryDir dir;
+    TimelinePanel panel;
+    ScriptedGifExport controller(&panel, [](bool) { return test::systemFfmpeg(); }, nullptr);
+    Document doc(QSize(32, 24), Qt::white);
+    for (const QColor& c : {QColor(200, 30, 30), QColor(30, 30, 200), QColor(30, 160, 30)}) {
+        if (!doc.currentLayer()->pixels.isEmpty()) {
+            ASSERT_TRUE(doc.newFrame());
+        }
+        ASSERT_TRUE(doc.fillLayer(doc.currentLayerId(), c));
+    }
+    const auto made = doc.makeComposite({{0, 0}, {0, 1}});
+    ASSERT_TRUE(made);
+    ASSERT_TRUE(doc.repeatComposite(0, 0, 2));
+    controller.setDocument(&doc);
+    GifExportSettings s;
+    s.fps = doc.animation().fps;
+    controller.settings = s;
+    const auto written = [&](const QString& name) {
+        controller.path = dir.filePath(name);
+        EXPECT_TRUE(controller.exportGif()) << controller.errors.join(QLatin1Char('\n')).toStdString();
+        QFile file(controller.path);
+        EXPECT_TRUE(file.open(QIODevice::ReadOnly));
+        return file.readAll();
+    };
+    const QByteArray closed = written(QStringLiteral("closed.gif"));
+    const auto info = readGifInfo(controller.path);
+    ASSERT_TRUE(info) << info.error().toStdString();
+    EXPECT_EQ(info.value().pictureCount(), 5);
+    ASSERT_TRUE(doc.openComposite(made.value()));
+    EXPECT_EQ(written(QStringLiteral("open.gif")), closed);
+    EXPECT_EQ(doc.openCompositeId(), made.value());
     controller.setDocument(nullptr);
 }
 

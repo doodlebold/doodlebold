@@ -1,4 +1,6 @@
+#include "CanvasFrames.h"
 #include "../unit/FfmpegTestSupport.h"
+#include "ProgressCancel.h"
 #include "ScreenshotSupport.h"
 
 #include "core/document/Document.h"
@@ -23,6 +25,7 @@
 #include <QCheckBox>
 #include <QDockWidget>
 #include <QDateTime>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFontMetrics>
 #include <QGuiApplication>
@@ -1113,6 +1116,34 @@ TEST_F(TimelapseUiTest, ExportingWritesAnMp4ThroughFfmpeg) {
     EXPECT_FALSE(QFileInfo::exists(timelapse.exportPath));
 }
 
+// Cancel on Export Timelapse's progress stops the export: no part of a file is left, it is no error, and the recording goes on.
+TEST_F(TimelapseUiTest, CancelStopsTheTimelapse) {
+    if (!test::systemFfmpeg())
+        GTEST_SKIP() << "no FFmpeg on this machine";
+    test::approvePathFfmpegForTheProgram();
+    QTemporaryDir dir;
+    Document* doc = newCanvas();
+    paintLine(*doc, 40);
+    ScriptedTimelapse timelapse(window.get());
+    timelapse.choice = TimelapseExportChoice{};
+    timelapse.choice->options.holdSeconds = TimelapseExportOptions::kMaxHoldSeconds;  // 900 frames: Cancel comes long before the end
+    timelapse.exportPath = dir.filePath(QStringLiteral("t.mp4"));
+    QStringList messages;
+    QObject::connect(&timelapse, &TimelapseController::message, [&](const QString& text) { messages << text; });
+    {
+        const test::ProgressCancel cancel(timelapse.exportPath);
+        EXPECT_FALSE(timelapse.exportTimelapse(doc));
+        EXPECT_TRUE(cancel.pressed);
+        EXPECT_EQ(cancel.title, QStringLiteral("Export Timelapse"));
+        EXPECT_EQ(cancel.text, QStringLiteral("Writing the timelapse …"));
+    }
+    EXPECT_EQ(messages, QStringList{QStringLiteral("Export cancelled")});
+    EXPECT_TRUE(timelapse.errors.isEmpty());
+    EXPECT_TRUE(QDir(dir.path()).isEmpty()) << "part of a file was left";
+    paintLine(*doc, 90);
+    EXPECT_EQ(doc->recordedSteps(), 2);
+}
+
 TEST_F(TimelapseUiTest, EmptyExportSaysSo) {
     Document* doc = newCanvas();
     ScriptedTimelapse timelapse(window.get());
@@ -1129,10 +1160,9 @@ TEST_F(TimelapseUiTest, EmptyExportSaysSo) {
 // A pen stroke on the canvas records itself being drawn at any zoom: at 41 %, a common working zoom, the view shows the stroke as
 // reduced blocks and its layer waits for the pen to lift, and the frames are those blocks enlarged. About 0.8 s of drawing,
 // events every 8 ms with the event loop running between, as under a hand. Offscreen the canvas never paints, so no frames come
-// at all: this runs under a display (QT_QPA_PLATFORM=xcb, LIBGL_ALWAYS_SOFTWARE=1, xvfb-run).
-TEST_F(TimelapseUiTest, PenStrokeRecordsAtAnyZoom) {
-    if (QGuiApplication::platformName() == QLatin1String("offscreen"))
-        GTEST_SKIP() << "the canvas paints only on a display";
+// at all.
+TEST_F(TimelapseUiTest, PenStrokeRecordsAtAnyZoomOnGl) {
+    DOODLEBOLD_NEEDS_SHOWN_FRAMES();
     for (const double zoom : {0.41, 1.0}) {
         Document* doc = newCanvas();
         CanvasView* canvas = window->tabs()->currentCanvas();

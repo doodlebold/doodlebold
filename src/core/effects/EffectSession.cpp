@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <utility>
+#include <vector>
 
 namespace doodlebold {
 
@@ -11,6 +12,37 @@ namespace {
 
 std::chrono::milliseconds wholeWithin = EffectSession::kWholeWithin;
 int wholeMostTiles = EffectSession::kWholeMostTiles;
+
+// The mask as an opaque grey picture of the canvas. Every tile of the canvas is there, those the mask hides and doesn't keep as
+// black: a blur then reads them as hidden, not as nothing, and Invert shows them.
+TiledImage greyPicture(const SelectionMask& mask) {
+    static const TilePtr hidden = TiledImage::uniformTile({0, 0, 0, kChannelOne});
+    static const TilePtr shown = TiledImage::uniformTile({kChannelOne, kChannelOne, kChannelOne, kChannelOne});
+    TiledImage picture(mask.size());
+    for (int ty = 0; ty < mask.tilesY(); ++ty)
+        for (int tx = 0; tx < mask.tilesX(); ++tx) {
+            const SelectionTile* values = mask.tile(tx, ty);
+            if (!values || SelectionMask::isFull(values)) {
+                picture.setTile(tx, ty, values ? shown : hidden);
+                continue;
+            }
+            auto grey = std::make_shared<Tile>(Tile::Unset{});
+            for (std::size_t i = 0; i < values->v.size(); ++i) {
+                std::fill_n(grey->px.begin() + static_cast<std::ptrdiff_t>(i * 4), 3, static_cast<Channel>(values->v[i]));
+                grey->px[i * 4 + 3] = kChannelOne;
+            }
+            picture.setTile(tx, ty, std::move(grey));
+        }
+    return picture;
+}
+
+// Whether the layer is on a locked track, by the top-level layer it is in.
+bool onLockedTrack(const Document& doc, LayerId id) {
+    LayerId top = id;
+    for (const LayerNode* n = doc.layers().parentOf(id); n && n->props.id; n = doc.layers().parentOf(n->props.id))
+        top = n->props.id;
+    return doc.animation().lockedLayer(top);
+}
 
 }
 
@@ -25,15 +57,26 @@ void EffectSession::setWholeMostTilesForTesting(int tiles) {
 EditResult<std::shared_ptr<EffectSession>> EffectSession::begin(Document& doc, const EffectSettings& settings) {
     using R = EditResult<std::shared_ptr<EffectSession>>;
     const LayerId id = doc.reachLayer(doc.currentLayerId());  // the current track's own layer, shown (Document::reachLayer)
-    const EditResult<TiledImage*> target = doc.paintTarget(id);
+    const bool onMask = doc.maskTarget() && id == doc.currentLayerId();
+    if (onMask && onLockedTrack(doc, id))
+        return R::failure(EditError::TrackLocked);
+    const EditResult<TiledImage*> target = onMask ? doc.maskPaintTarget(id) : doc.paintTarget(id);
     if (!target)
         return R::failure(target.error());
+    const SelectionMask mask = onMask ? *doc.layer(id)->mask : SelectionMask();
+    if (onMask)
+        *target.value() = greyPicture(mask);
     auto source = std::make_shared<EffectSource>();
     source->pixels = *target.value();
     source->selection = doc.selection();
-    source->keepAlpha = doc.layer(id)->props.preserveOpacity;
+    source->keepAlpha = onMask || doc.layer(id)->props.preserveOpacity;
     source->canvas = doc.size();
-    return std::shared_ptr<EffectSession>(new EffectSession(doc, id, std::move(source), settings));
+    std::shared_ptr<EffectSession> session(new EffectSession(doc, id, std::move(source), settings));
+    if (onMask) {
+        session->m_maskPicture = target.value();
+        session->m_maskBefore = mask;
+    }
+    return session;
 }
 
 EffectSession::EffectSession(Document& doc, LayerId layer, std::shared_ptr<const EffectSource> source, const EffectSettings& settings)
@@ -136,8 +179,34 @@ void EffectSession::show(TileMap& changes, TileCoord c, const TilePtr& pixels) {
 }
 
 void EffectSession::apply(const TileMap& changes) {
-    if (!changes.empty())
+    if (changes.empty())
+        return;
+    if (m_maskPicture)
+        applyToMask(changes);
+    else
         m_doc.restoreTiles(m_layer, changes);
+}
+
+// The document copies the rectangles it is told of from its picture into the mask: a run of changed tiles side by side is one, so
+// tiles that didn't change aren't copied and a whole canvas takes one call a row of tiles, not one a tile.
+void EffectSession::applyToMask(const TileMap& changes) {
+    std::vector<TileCoord> tiles;
+    tiles.reserve(changes.size());
+    for (const auto& [c, pixels] : changes) {
+        m_maskPicture->setTile(c.x, c.y, pixels);
+        tiles.push_back(c);
+    }
+    std::ranges::sort(tiles, {}, [](TileCoord c) { return std::pair(c.y, c.x); });
+    QRect run;
+    for (const TileCoord c : tiles) {
+        const QRect r = c.pixelRect();
+        if (!run.isEmpty() && (r.top() != run.top() || r.left() != run.right() + 1)) {
+            m_doc.notifyMaskPainted(m_layer, run);
+            run = QRect();
+        }
+        run |= r;
+    }
+    m_doc.notifyMaskPainted(m_layer, run);
 }
 
 bool EffectSession::update() {
@@ -225,6 +294,8 @@ EditResult<> EffectSession::commit() {
         return EditResult<>::failure(EditError::NoChange);
     showAll();
     m_done = true;
+    if (m_maskPicture)
+        return commitMask();
     if (m_shown.empty())
         return EditResult<>::failure(EditError::NoChange);
     TileMap before;
@@ -234,10 +305,19 @@ EditResult<> EffectSession::commit() {
     return {};
 }
 
+// The document records the step, or none when the mask came out as it was.
+EditResult<> EffectSession::commitMask() {
+    m_doc.endMaskPaint(m_layer, true, effectTitle(m_settings));
+    return *m_doc.layer(m_layer)->mask == m_maskBefore ? EditResult<>::failure(EditError::NoChange) : EditResult<>{};
+}
+
 void EffectSession::cancel() {
     if (m_job)
         m_job->cancel();
-    restoreAll();
+    if (!m_maskPicture)
+        restoreAll();
+    else if (!m_done)
+        m_doc.endMaskPaint(m_layer, false, {});
     m_done = true;
 }
 

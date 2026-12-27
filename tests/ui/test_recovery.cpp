@@ -3,6 +3,7 @@
 #include "core/brush/BrushSettings.h"
 #include "core/document/Document.h"
 #include "core/input/InputSample.h"
+#include "core/io/DoodleFormat.h"
 #include "core/io/FileIo.h"
 #include "core/io/RecoveryStore.h"
 #include "core/options/AppOptions.h"
@@ -16,8 +17,11 @@
 #include "ui/OptionsDialog.h"
 #include "ui/RecoveryController.h"
 #include "ui/RecoveryDialog.h"
+#include "ui/Toast.h"
 
+#include <QApplication>
 #include <QCheckBox>
+#include <QDialog>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -27,15 +31,18 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QListWidget>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QSettings>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QTimer>
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <memory>
 
 using namespace doodlebold;
@@ -207,6 +214,19 @@ TEST_F(RecoveryTest, OneCopyPerChange) {
     EXPECT_EQ(copies().size(), 1u) << "nothing changed since";
 }
 
+// Image Size without resampling changes the resolution alone, which is a change to copy too.
+TEST_F(RecoveryTest, ACopyKeepsTheResolution) {
+    openWindow();
+    Document* doc = newCanvas();
+    ASSERT_TRUE(doc->scaleImage(doc->size(), transform::ScaleFilter::Nearest, 345.0));
+    recovery()->saveCopies();
+    recovery()->waitForWrites();
+    ASSERT_EQ(copies().size(), 1u);
+    const FileResult<LoadedDocument> copy = DoodleFormat::loadRecoveryCopy(copies().front().file);
+    ASSERT_TRUE(copy.ok());
+    EXPECT_EQ(copy.value().content.resolution, 345.0);
+}
+
 // Each copy keeps a small picture of the canvas in its shape, taken as the tab's icon is.
 TEST_F(RecoveryTest, ACopyKeepsAPictureOfTheCanvas) {
     openWindow();
@@ -329,6 +349,42 @@ TEST_F(RecoveryTest, BadFolderKeepsCopies) {
     EXPECT_EQ(copies().size(), std::min<std::size_t>(2u, std::size_t(v.recoveryCopiesKept))) << "copies are still made";
 }
 
+// Windows shutting down closed the program with its canvases unsaved, before it had asked and with no copy of them.
+TEST_F(RecoveryTest, SessionEndAsksAboutUnsaved) {
+    openWindow();
+    ASSERT_TRUE(newCanvas()->addLayer());
+    ASSERT_TRUE(copies().empty());
+    std::size_t copiesWhenAsked = 0;
+    const auto answer = [&](QMessageBox::StandardButton button) {
+        QTimer::singleShot(0, window.get(), [this, button, &copiesWhenAsked] {
+            auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(box);
+            copiesWhenAsked = copies().size();
+            box->button(button)->click();
+        });
+        return window->readyForSessionEnd(true);
+    };
+    EXPECT_FALSE(answer(QMessageBox::Cancel)) << "the session goes on";
+    EXPECT_EQ(copiesWhenAsked, 1u) << "a copy is there before the question, which may go unanswered";
+    EXPECT_EQ(window->tabs()->count(), 1);
+    EXPECT_TRUE(answer(QMessageBox::Discard));
+    EXPECT_EQ(window->tabs()->count(), 0);
+}
+
+TEST_F(RecoveryTest, SessionEndLeavesOpenDialogs) {
+    openWindow();
+    Document* doc = newCanvas();
+    QDialog dialog(window.get());
+    dialog.setModal(true);
+    dialog.show();
+    ASSERT_EQ(QApplication::activeModalWidget(), &dialog);
+    EXPECT_TRUE(window->readyForSessionEnd(true)) << "nothing to lose";
+    ASSERT_TRUE(doc->addLayer());
+    EXPECT_FALSE(window->readyForSessionEnd(true));
+    EXPECT_EQ(window->tabs()->count(), 1) << "no canvas closes under a dialog";
+    EXPECT_EQ(copies().size(), 1u);
+}
+
 TEST_F(RecoveryTest, TurningCopiesOffEndsTheRun) {
     openWindow();
     const QString run = recovery()->runFolder();
@@ -374,6 +430,23 @@ TEST_F(RecoveryTest, RestoreOpensUnsaved) {
     EXPECT_TRUE(RecoveryStore::leftovers(root.path()).empty()) << "its copy is the running run's now";
     ASSERT_EQ(copies().size(), 1u);
     EXPECT_EQ(copies()[0].manifest.originalPath, QStringLiteral("C:/Art/Portrait.doodle"));
+}
+
+// A copy an earlier version made with a hidden track's layer on the canvas (test_older_files.cpp): the layer is put in its track,
+// which the window says.
+TEST_F(RecoveryTest, RestoreTellsOfHiddenLayer) {
+    leaveACrashedCanvas(root.path(), portrait());
+    const QString copy = RecoveryStore::leftovers(root.path()).at(0).copies.at(0).file;
+    ASSERT_TRUE(QFile::remove(copy));
+    ASSERT_TRUE(QFile::copy(QStringLiteral(DOODLEBOLD_FIXTURE_DIR "/older-doodle/0.1.52/hidden-layer.doodle"), copy));
+    openWindow();
+    RecoveryDialog* dialog = offer();
+    ASSERT_TRUE(dialog);
+    const int before = window->tabs()->count();
+    find<QPushButton>(rowsOf(dialog).at(0), "recoveryRestore")->click();
+    ASSERT_EQ(window->tabs()->count(), before + 1);
+    const QList<Toast*>& toasts = window->findChild<ToastStack*>()->toasts();
+    EXPECT_EQ(std::ranges::count_if(toasts, [](const Toast* t) { return t->text().contains(QStringLiteral("“Track 2” was hidden")); }), 1);
 }
 
 // Each row shows its newest copy's picture at its left, as it is; a copy from before pictures were kept leaves the frame empty.

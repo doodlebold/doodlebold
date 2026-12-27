@@ -44,11 +44,9 @@ public:
     QRect volumeRect(int track) const;
     int trackAt(const QPoint& pos) const;
 
-    // A labelled track's ground (its row's, a folded chip's): the label's colour over the window's, more of it for the current
-    // track; invalid for a track without a label.
-    static QColor labelGround(int label, bool current);
-    // The text and signs on a ground: dark on a light one (a yellow or sea-foam label), the theme's light ink on the others.
-    static QColor inkOn(const QColor& ground);
+    // A coloured track's ground (its row's, a folded chip's): its colour over the window's, more of it for the current track, but of
+    // one of its own never more than lets the light text and icons on it be read; invalid for a track without a colour.
+    static QColor labelGround(const AnimationTrack& track, bool current);
 
     // Raised over the lanes (a folded timeline's »): a strong line on its right edge parts it from the lanes under it, and it
     // may be narrower than kWidth.

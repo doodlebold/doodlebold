@@ -61,6 +61,7 @@ EditResult<> StrokeController::begin(const InputSample& first, const QColor& col
     fitToMemory();
     m_preserveOpacity = !onMask && layerProps.preserveOpacity;
     m_samples.assign(1, first);
+    m_stabilizerLevel = stabilizerLevel;
     m_smoother = StrokeSmoother(stabilizerLevel, strokeEndsFor(settings));
     m_waitingForFirstPoint = true;
     paint(m_smoother.feed(first));
@@ -146,10 +147,11 @@ bool StrokeController::reportShown(const QRect& shown) {
     auto blocks = m_engine.takeShownBlocks(level);
     const QRegion tiles = m_engine.shownTiles(shown);
     if (!blocks.empty()) {
-        // Blocks for the zoomed-out view; tiles, if any came too, go on the layer as well.
-        m_doc->showStrokeBlocks(m_layer, level, std::move(blocks), shown);
+        // Blocks for the zoomed-out view; tiles, if any came too, go on the layer as well. They go first: a tile takes its block
+        // down (Document::notifyPixelsChanged), and the blocks here can be newer.
         if (m_engine.shownAnyTiles())
             report(tiles);
+        m_doc->showStrokeBlocks(m_layer, level, std::move(blocks), shown);
         return true;
     }
     report(tiles);
@@ -178,8 +180,61 @@ void StrokeController::add(const InputSample& sample) {
     paint(m_smoother.feed(sample));
 }
 
+std::vector<InputSample> StrokeController::paintedPath() const {
+    if (!m_repaintedPath.empty())
+        return m_repaintedPath;
+    StrokeSmoother smoother(m_stabilizerLevel, strokeEndsFor(m_settings));
+    std::vector<InputSample> path;
+    const auto append = [&path](const std::vector<InputSample>& samples) { path.insert(path.end(), samples.begin(), samples.end()); };
+    for (const InputSample& sample : m_samples)
+        append(smoother.feed(sample));
+    append(smoother.finish());
+    return path;
+}
+
+StrokePlace StrokeController::placeOf(const TiledImage& layer) const {
+    const std::optional<SelectionMask>& selection = m_doc->selection();
+    const bool erases = m_settings.tool == ToolType::Eraser || m_color.alpha() == 0;
+    const LayMode mode = m_preserveOpacity ? (erases ? LayMode::Untouched : LayMode::KeepAlpha) : erases ? LayMode::Erase : LayMode::Over;
+    return {&layer, mode, selection ? &*selection : nullptr};
+}
+
+void StrokeController::showAlong(const std::vector<InputSample>& path, int level) {
+    if (!isActive())
+        return;
+    const int texel = StrokeRibbon::texelFor(m_settings, level);
+    if (m_ribbon) {
+        takeShownOff();
+    } else {
+        paintRestOfStroke();
+        const TiledImage painted = *m_target;
+        rollBack();
+        m_ribbon = StrokeRibbon::lifted(m_settings, m_color, paintedPath(), painted, placeOf(*m_target), texel);
+    }
+    const TileMap shown = m_ribbon->laidAlong(path, placeOf(*m_target), texel);
+    for (const auto& [coord, tile] : shown)
+        m_underShown[coord] = m_target->tileShared(coord.x, coord.y);
+    for (const auto& [coord, tile] : shown) {
+        m_target->setTile(coord.x, coord.y, tile);
+        report(coord.pixelRect());
+    }
+    m_shownAlong = true;
+    m_doc->holdStrokeFrames(true);
+}
+
+void StrokeController::takeShownOff() {
+    for (const auto& [coord, tile] : std::exchange(m_underShown, {})) {
+        m_target->setTile(coord.x, coord.y, tile);
+        report(coord.pixelRect());
+    }
+    if (std::exchange(m_shownAlong, false))
+        m_doc->holdStrokeFrames(false);
+}
+
 // Takes the last painted run's pixels off the target.
 void StrokeController::rollBack() {
+    takeShownOff();
+    m_ribbon.reset();
     paintRestOfStroke();
     if (!m_engine.active())
         return;
@@ -201,11 +256,16 @@ void StrokeController::repaintAlong(const std::vector<InputSample>& path) {
         return;
     rollBack();
     m_settings.stabilizer = StabilizerLevel{};  // a Quick Shape's corners stay corners
+    m_repaintedPath = path;
     QRect dirty = beginEngine(path.front());
     for (std::size_t i = 1; i < path.size(); ++i)
         dirty |= m_engine.add(path[i]);
     dirty |= m_engine.layWholePath();
     report(dirty);
+}
+
+bool StrokeController::isRepaintedAlong(const std::vector<InputSample>& path) const {
+    return m_engine.active() && !m_shownAlong && path == m_repaintedPath;
 }
 
 void StrokeController::clearPainted() {
@@ -256,6 +316,9 @@ void StrokeController::cancel() {
 void StrokeController::end(bool keep) {
     if (!isActive())
         return;
+    takeShownOff();
+    m_ribbon.reset();
+    m_repaintedPath.clear();
     m_waitingForFirstPoint = false;
     m_finishing = false;
     QElapsedTimer timed;

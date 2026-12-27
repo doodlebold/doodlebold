@@ -237,7 +237,7 @@ PackInstall installBrushPack(BrushResourceLibrary& library, const BrushPack& pac
     std::unique_ptr<Zip> zip = pack.zip ? std::make_unique<Zip>(pack.source) : nullptr;
     std::vector<BrushResourceLibrary::NewResource> resources;
     const auto taken = [&resources](ResourceKind kind, const QString& name) {
-        return std::ranges::any_of(resources, [&](const auto& r) { return sameList(r.kind, kind) && r.name == name; });
+        return std::ranges::any_of(resources, [&](const auto& r) { return sameList(r.kind, kind) && sameFileName(r.name, name); });
     };
     for (std::size_t f = 0; f < pack.folders.size() && f < uses.size(); ++f) {
         const std::vector<ResourceKind> kinds = kindsOf(uses[f]);

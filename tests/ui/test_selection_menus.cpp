@@ -83,6 +83,15 @@ protected:
         return w;
     }
 
+    // A menu's commands by id, "---" for a separator.
+    static QStringList listed(const QMenu& menu) {
+        QStringList ids;
+        for (const QAction* a : menu.actions())
+            ids << (a->isSeparator() ? QStringLiteral("---") : a->objectName());
+        return ids;
+    }
+    static constexpr int kCommonRows = 7;  // what every layer's right-click menu lists: four for its styles, a separator, two for its mask
+
     std::unique_ptr<MainWindow> window;
 };
 
@@ -679,7 +688,7 @@ TEST_F(SelectionMenuTest, PixelsCopiedAfterMaskPaste) {
     EXPECT_EQ(doc()->layers().layerCount(), layers + 1) << "another program's picture, copied last";
 }
 
-// The layer list's right-click menu holds the two mask entries, and makes the row clicked current first, as a left click does.
+// The layer list's right-click menu holds the four layer style entries and the two mask entries, and makes the row clicked current first, as a left click does.
 TEST_F(SelectionMenuTest, RowMenuChoosesRowFirst) {
     const LayerId first = doc()->currentLayerId();
     maskWithHole(*doc(), first);
@@ -695,9 +704,45 @@ TEST_F(SelectionMenuTest, RowMenuChoosesRowFirst) {
     auto* menu = find<QMenu>("layerRowMenu");
     ASSERT_TRUE(menu);
     EXPECT_TRUE(menu->isVisible());
-    EXPECT_EQ(menu->actions(), (QList<QAction*>{action("layer.copyMask"), action("layer.pasteMask")}));
+    EXPECT_EQ(listed(*menu), (QStringList{"layer.styles", "layer.copyStyles", "layer.pasteStyles", "layer.clearStyles", "---",
+                                          "layer.copyMask", "layer.pasteMask"}));
     EXPECT_TRUE(action("layer.copyMask")->isEnabled()) << "the row's layer has a mask";
     menu->close();
+}
+
+// A text layer's row lists Rasterize too, after a separator, and it rasterizes the row clicked, not the layer that was current. Other
+// rows don't list it.
+TEST_F(SelectionMenuTest, TextRowMenuRasterizes) {
+    TextContent content;
+    content.runs = {{QStringLiteral("Hello"), TextStyle{}}};
+    const LayerId text = doc()->addTextLayer(content).value();
+    const LayerId above = doc()->addLayer().value();
+    auto* view = find<QTreeView>("layerTree");
+    auto* menu = find<QMenu>("layerRowMenu");
+    auto* model = window->findChild<LayerTreeModel*>();
+    ASSERT_TRUE(view && menu && model);
+    const auto openOn = [&](LayerId id) {
+        const QPoint at = view->visualRect(model->indexOf(id)).center();
+        QContextMenuEvent click(QContextMenuEvent::Mouse, at, view->viewport()->mapToGlobal(at));
+        QCoreApplication::sendEvent(view->viewport(), &click);
+    };
+    openOn(text);
+    EXPECT_EQ(listed(*menu).mid(kCommonRows), (QStringList{"---", "layer.rasterize"}));
+    EXPECT_TRUE(action("layer.rasterize")->isEnabled());
+    EXPECT_TRUE(test::saveScreenshot(window->grab(), QStringLiteral("layer_text_row_window")));
+    EXPECT_TRUE(test::saveScreenshot(menu->grab(), QStringLiteral("layer_text_row_menu")));
+    const int base = steps();
+    menu->actions().constLast()->trigger();
+    menu->close();
+    EXPECT_FALSE(doc()->layer(text)->isText());
+    EXPECT_EQ(steps(), base + 1);
+
+    for (const LayerId id : {text, above}) {
+        openOn(id);
+        EXPECT_EQ(listed(*menu).size(), kCommonRows) << "neither text nor styled";
+        menu->close();
+    }
+    EXPECT_TRUE(action("layer.rasterize")->isVisible()) << "Layer still lists it";
 }
 
 namespace {
@@ -714,6 +759,21 @@ void selectLayerRows(MainWindow& window, std::initializer_list<LayerId> ids) {
     }
 }
 
+}
+
+// Layer › New Layer Folder does what the panel's button does: several chosen layers go into the new folder.
+TEST_F(SelectionMenuTest, FolderCommandTakesChosen) {
+    const LayerId low = doc()->currentLayerId();
+    const LayerId high = doc()->addLayer().value();
+    selectLayerRows(*window, {low, high});
+    const int base = steps();
+    trigger("layer.newFolder");
+    ASSERT_TRUE(doc()->currentLayer()->isFolder());
+    EXPECT_EQ(doc()->layers().parentOf(low)->props.id, doc()->currentLayerId());
+    EXPECT_EQ(doc()->layers().parentOf(high)->props.id, doc()->currentLayerId());
+    EXPECT_EQ(steps(), base + 1);
+    trigger("layer.newFolder");
+    EXPECT_TRUE(doc()->currentLayer()->children.empty()) << "one row chosen: an empty folder";
 }
 
 // With several layers chosen in the Layers panel, Copy takes all of them and Paste puts them back above the current layer, in

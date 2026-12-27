@@ -51,6 +51,9 @@ constexpr std::array<std::pair<double, double>, 8> kInsetByRadius{
 // px: the closest stamps go, on every tip but the Pencil's, which sets its own leastSpacing, kPencilLeastSpacing. No reading of
 // the other tools' thin lines settles 0.25.
 constexpr double kLeastSpacing = 0.25;
+// px: the stamps StampTip::fadeStep puts in between two never go closer than this, which bounds how many a steep fade adds. How it was
+// chosen isn't recorded.
+constexpr double kClosestFadeStep = 0.5;
 // px: a pen that travels less than this has tapped (the Pencil's tip only).
 constexpr double kLongestTap = 1.5;
 // px: a whole-pixel tip (StampTip::wholePixels) is centred on the pixel under the pen, this far in from that pixel's top left
@@ -168,6 +171,9 @@ QRect rectOf(const PixelBounds& bounds) {
 float solidDensityOf(const StampTip& tip) {
     return tip.coatBuildsThroughPaper ? kPaperSolidDensity : kSolidDensity;
 }
+
+// A density no pixel reaches, for addTo to count none solid.
+constexpr float kNeverSolid = std::numeric_limits<float>::infinity();
 
 bool isSolid(const DensityTile* tile, int index, float solidDensity) {
     return tile && tile->shape[index] >= 1.0f && tile->value[index] >= solidDensity;
@@ -581,6 +587,7 @@ struct StampLayer::Job {
     DensityTile* tile = nullptr;
     std::unique_ptr<DensityTile> fresh;  // made here if the buffer had no tile yet
     bool changed = false;
+    const float* paperShares = nullptr;  // StampTip::blotPaper's for the tile, asked for at the first pixel that needs them
 
     bool isWhollySolid() const;
 };
@@ -1464,7 +1471,7 @@ void StampWalk::walkLine(const Place& from, const Place& to) {
 }
 
 // With fadeStep, where the opacity changes by more than that from the last stamp to the one at `here`, stamps go in between, evenly, so
-// a fade climbs or falls in steps of about fadeStep, never closer than closestStep. Each stands for its share of the step. Returns
+// a fade climbs or falls in steps of about fadeStep, never closer than kClosestFadeStep. Each stands for its share of the step. Returns
 // how many steps the gap now takes.
 int StampWalk::fillIn(const Place& here, double opacity) {
     if (m_tip.fadeStep <= 0.0 || !m_lastStamp)
@@ -1472,7 +1479,7 @@ int StampWalk::fillIn(const Place& here, double opacity) {
     const Place from = *m_lastStamp;
     const double gap = distanceBetween(from.pos, here.pos);
     const double before = stampAt(from).opacity;
-    const int most = std::max(1, static_cast<int>(gap / m_tip.closestStep));
+    const int most = std::max(1, static_cast<int>(gap / kClosestFadeStep));
     const int steps = std::clamp(static_cast<int>(std::ceil(std::abs(opacity - before) / m_tip.fadeStep)), 1, most);
     for (int i = 1; i < steps; ++i) {
         const double t = static_cast<double>(i) / steps;
@@ -2459,7 +2466,7 @@ void StampLayer::layStampInTile(Job& job, std::size_t i) const {
                 bool allCut = x + kSpanLanes <= end;
                 for (int k = 0; allCut && k < kSpanLanes; ++k)
                     allCut = cutWhole(x + k);
-                if (allCut && skirtEight(job, i, x, y)) {
+                if (allCut && skirtEightAvx2(job, i, x, y)) {
                     x += kSpanLanes;
                     continue;
                 }
@@ -2498,28 +2505,39 @@ float StampLayer::passOf(std::size_t i, int x, int y) const {
     return dx * dx + dy * dy <= stamp.radius * stamp.radius ? static_cast<float>(stamp.step) / (2.0f * stamp.radius) : 0.0f;
 }
 
+bool StampLayer::isFullByItsShare(Job& job, int index) const {
+    if (job.tile->passes.empty())
+        return false;
+    if (!job.paperShares)
+        job.paperShares = m_tip.blotPaper->keptSharesOf(job.coord);
+    return isFullThroughPaper(job.tile->value[index], job.tile->passes[static_cast<std::size_t>(index)],
+                              shareThroughPaper(job.paperShares[index], m_tip.blotLeastShare));
+}
+
 void StampLayer::layPixel(Job& job, std::size_t i, int x, int y, bool cutWhole) const {
     const QRect area = job.coord.pixelRect();
     const int index = (y - area.top()) * Tile::kSize + (x - area.left());
-    if (isSolid(job.tile, index, solidDensityOf(m_tip)))
+    // With blotPaper each pixel has its own stop. Even the paper's lightest grain, its share 1, needs kPaperFullCoats, so most pixels of
+    // a stroke that isn't gone over are asked no further.
+    const bool ownStop = m_tip.blotPaper != nullptr;
+    const float solidFrom = ownStop ? kPaperFullCoats * kPaperFullDensity : solidDensityOf(m_tip);
+    const auto takesNoMore = [&] { return isSolid(job.tile, index, solidFrom) && (!ownStop || isFullByItsShare(job, index)); };
+    if (takesNoMore())
         return;
     float density = 0.0f, shape = 0.0f, skirt = 0.0f;
     if (!markOf(i, x, y, density, shape, skirt, cutWhole))
         return;
-    addTo(job.tile, job.fresh, index, density, shape, skirt, solidDensityOf(m_tip), passOf(i, x, y));
+    addTo(job.tile, job.fresh, index, density, shape, skirt, ownStop ? kNeverSolid : solidFrom, passOf(i, x, y));
+    if (ownStop && takesNoMore())  // counted here, not by addTo's one density for them all
+        ++job.tile->solidPixels;
     job.changed = true;
 }
 
 // Eight pixels of a row, each past the stamp's own outline (markOf's first two cases lay nothing there) and inside a neighbour's whole
 // outline, so its skirt's cut is whole: each lane takes markOf's and addTo's steps, its distance, its share from the table read between,
 // the skirt as density times that share, its outline raised whole, in the same order. Its caller has found all eight inside a
-// neighbour's whole chord. Says whether it took them; if any is inside the outline's own reach, none is touched.
-bool StampLayer::skirtEight(Job& job, std::size_t i, int x, int y) const {
-    if (m_stamps[i].skirt <= 0.0f)
-        return false;
-    return skirtEightAvx2(job, i, x, y);
-}
-
+// neighbour's whole chord, which it looks for only where the stamp has a skirt. Says whether it took them; if any is inside the outline's
+// own reach, none is touched.
 bool StampLayer::skirtEightAvx2(Job& job, std::size_t i, int x, int y) const {
     const Deep& deep = m_deep[i];
     const Stamp& stamp = m_stamps[i];

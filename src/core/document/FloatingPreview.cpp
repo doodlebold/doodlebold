@@ -112,9 +112,10 @@ QImage pictureByTileRows(const TiledImage& pixels, const QRect& r) {
 }
 
 FloatingPreview buildFloatingPreview(const LayerStack& layers, LayerId id, const TiledImage& rest, const TiledImage& part, const QRect& box,
-                                     const CanvasBackground& background) {
+                                     const CanvasBackground& background, const QMargins& reach) {
     FloatingPreview out;
     out.box = box;
+    out.reach = reach;
     const LayerNode* layer = layers.find(id);
     if (!layer)
         return out;
@@ -122,8 +123,8 @@ FloatingPreview buildFloatingPreview(const LayerStack& layers, LayerId id, const
     out.opacity = shownOpacity(layers.root(), place, *layer);
     // Only the rectangle round the tiles the lifted pixels have is made into a picture, and uploaded: under a mask that shows a
     // 1200 px square of a 3000 px layer, a sixth of the box.
-    const QRect tiles = part.contentBounds(false).intersected(box);
-    out.sourceRect = tiles.isEmpty() ? box : tiles;
+    const QRect tiles = part.contentBounds(false).intersected(out.shown());
+    out.sourceRect = tiles.isEmpty() ? out.shown() : tiles;
     out.source = pictureByTileRows(part, out.sourceRect);
 
     if (const std::vector<const LayerNode*> later = laterNodes(layers.root(), place); !later.empty()) {

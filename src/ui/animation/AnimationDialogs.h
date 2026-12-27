@@ -3,6 +3,7 @@
 #include "core/animation/Animation.h"
 #include "core/animation/AnimationGif.h"
 #include "core/animation/AnimationVideo.h"
+#include "core/animation/Composites.h"
 #include "ui/Theme.h"
 
 #include <QDialog>
@@ -178,6 +179,52 @@ public:
 
 private:
     QSpinBox* m_count;
+};
+
+// Repeat Frames (the Frame menu's Repeat …): how many times the selected frames play, the selection itself the first of them.
+class RepeatFramesDialog : public QDialog {
+    Q_OBJECT
+public:
+    // Times the field starts at: the approved mock's 3.
+    static constexpr int kDefaultTimes = 3;
+    static constexpr int kFewestTimes = 2;  // once is the selection as it is
+    // The most times one Repeat takes: three digits, as Add Multiple's, so a loop of 4 frames at 24 fps can fill 2 min 46 s. The
+    // layers a file holds stop longer selections sooner (animation_ops::repeatFrames).
+    static constexpr int kMostTimes = 999;
+
+    // `frames`: how many are selected, over all of `tracks` tracks.
+    RepeatFramesDialog(int frames, int tracks, QWidget* parent = nullptr);
+    int times() const;
+
+private:
+    QString addedText(int times) const;
+
+    int m_frames;
+    int m_tracks;
+    QSpinBox* m_times;
+};
+
+// Repeat Composite (a block's Repeat …): how many times it plays its composite of `beats` frames; `now`, how often it does.
+class RepeatCompositeDialog : public QDialog {
+    Q_OBJECT
+public:
+    RepeatCompositeDialog(int beats, int now, QWidget* parent = nullptr);
+    int times() const;
+
+private:
+    QSpinBox* m_times;
+};
+
+// Delete Composite, asked where any that go are played: on which tracks, and which of those are left with nothing.
+class DeleteCompositesDialog : public QDialog {
+    Q_OBJECT
+public:
+    DeleteCompositesDialog(const animation_ops::CompositeDeletion& deletion, const Animation& animation, QWidget* parent = nullptr);
+
+private:
+    static constexpr Theme::Px kDeleteWidth{348};  // component metric: the dialog's width, the approved mock's
+    static constexpr int kNameShare = 4;  // a composite's name takes at most this part of it in a row, so its track has room too
+    QWidget* usesList(const animation_ops::CompositeDeletion& deletion, const Animation& animation, bool several);
 };
 
 // Export GIF (File › Export › GIF (.gif)…): which beats, at what rate and size, how it loops, dithered or not, on its paper or

@@ -223,6 +223,11 @@ constexpr DWORD kUseImmersiveDarkMode = 20;
 constexpr DWORD kSystemBackdropType = 38;
 constexpr int kBackdropNone = 1;
 constexpr int kBackdropAcrylic = 3;
+// Windows 11's own rounding of a window's corners, 8 px (small: 4) at 100 %, with its border and shadow.
+constexpr DWORD kCornerPreference = 33;
+constexpr int kCornersDefault = 0;
+constexpr int kCornersRound = 2;
+constexpr int kCornersRoundSmall = 3;
 
 // Menus and tool tips don't take the backdrop reliably: they get acrylic through this undocumented call instead, looked up
 // at run time so that its absence only leaves them unblurred.
@@ -284,8 +289,12 @@ bool setRegion(QWindow* window, const QRegion& region) {
     const int extend = region.isEmpty() ? 0 : -1;
     const MARGINS margins{extend, extend, extend, extend};
     DwmExtendFrameIntoClientArea(hwnd, &margins);
-    // Acrylic fills the whole window: its region gives a popup its rounded corners. Windows owns the HRGN from here, and
-    // counts in device pixels.
+    // Acrylic fills the whole window. Newer builds of Windows 11 (seen on 26300) no longer cut it to the window's region, which left a
+    // square of it behind the rounded corners: there only Windows' own rounding cuts it.
+    const int round = window->type() == Qt::ToolTip ? kCornersRoundSmall : kCornersRound;
+    const int corners = region.isEmpty() ? kCornersDefault : round;
+    DwmSetWindowAttribute(hwnd, kCornerPreference, &corners, sizeof(corners));
+    // The region cuts what the popup paints. Windows owns the HRGN from here, and counts in device pixels.
     const qreal ratio = window->devicePixelRatio();
     SetWindowRgn(hwnd, region.isEmpty() ? nullptr : QTransform::fromScale(ratio, ratio).map(region).toHRGN(), TRUE);
     return true;

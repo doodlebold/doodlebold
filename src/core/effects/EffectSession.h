@@ -15,13 +15,16 @@ namespace doodlebold {
 
 class Document;
 
-// An effect on the current layer, from its dialog opening to OK or Cancel. While Preview is on the layer shows the effect;
+// An effect on the current layer, or on its mask while that is the target, from its dialog opening to OK or Cancel. While
+// Preview is on the layer shows the effect;
 // the layer itself holds the preview, so the canvas, the Navigator and the layer's thumbnail all show it. A job that finishes
 // within kWholeWithin, over at most kWholeMostTiles tiles, shows its result whole, so a slider dragged quickly shows one value at
 // a time, never one value's middle over another's edges; a longer or larger job shows its tiles as they finish, so a large layer
 // shows its progress, and never puts so many up at once that the window waits.
 // commit() keeps the result as one undo step; cancel(), or destroying the session uncommitted, puts the layer back as it
 // was. The document must outlive the session and must not be edited meanwhile (the dialog is modal).
+// A mask is worked on as an opaque grey picture of the canvas, its values the grey and hidden black, so the effects do to it what
+// they do to a layer; what it keeps past the canvas stays, as when it is painted or filled.
 class EffectSession {
 public:
     // How long a job may run and still have its result shown whole, in ms. Past it the job's tiles go up as they finish
@@ -45,7 +48,8 @@ public:
     // Tests set another limit, so a small layer's job counts as large; nothing else calls it.
     static void setWholeMostTilesForTesting(int tiles);
 
-    // Refused where painting is: a folder, a text layer, a locked or hidden layer.
+    // Refused where painting is: a folder, a text layer, a locked or hidden layer. On a mask, a folder's and a text layer's too, a
+    // locked or hidden layer and a mask switched off are.
     static EditResult<std::shared_ptr<EffectSession>> begin(Document& doc, const EffectSettings& settings);
     ~EffectSession();
     EffectSession(const EffectSession&) = delete;
@@ -69,15 +73,14 @@ public:
     // Starts the job for the current settings, if it isn't running.
     void compute();
     // Puts on the layer what the job has finished (while previewing): all of it once it has finished, or what it has so far
-    // once it has run past the limit; then starts the waiting values' job. Call it often, from a timer. Returns isComplete().
+    // once it has run past the limit; then starts the waiting values' job. Call it often, from a timer. Returns whether
+    // the job for the newest values has finished every tile.
     bool update();
-    // The job for the newest values has finished every tile.
-    bool isComplete() const { return m_complete; }
     // 0 … 1.
     double progress() const;
     // Why the current job's plugin filter failed, which stops it: empty while it hasn't.
     QString failure() const;
-    // Blocks until the result is complete or the timeout passes, computing it if needed; returns isComplete().
+    // Blocks until the result is complete or the timeout passes, computing it if needed; returns whether it is.
     bool waitForResult(std::chrono::milliseconds timeout);
 
     // Needs the complete result. One undo step named after the effect; NoChange when no pixel changed (none is recorded),
@@ -97,11 +100,16 @@ private:
     void startWaiting();
     void show(TileMap& changes, TileCoord c, const TilePtr& pixels);
     void apply(const TileMap& changes);
+    void applyToMask(const TileMap& changes);
+    EditResult<> commitMask();
     void showAll();
     void restoreAll();
 
     Document& m_doc;
     LayerId m_layer;
+    // On a mask: the document's picture of it (Document::maskPaintTarget), and the mask as it was. Null on a layer.
+    TiledImage* m_maskPicture = nullptr;
+    SelectionMask m_maskBefore;
     std::shared_ptr<const EffectSource> m_source;
     EffectSettings m_settings;
     bool m_preview = true;

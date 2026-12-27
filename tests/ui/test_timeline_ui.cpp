@@ -1,9 +1,11 @@
 #include "../unit/FfmpegTestSupport.h"
+#include "ProgressCancel.h"
 #include "ScreenshotSupport.h"
 
 #include "core/animation/AnimationVideo.h"
 #include "core/animation/FrameStore.h"
 #include "core/document/Document.h"
+#include "core/io/FileLimits.h"
 #include "core/options/AppOptions.h"
 #include "core/raster/TiledImage.h"
 #include "core/util/CanvasIdle.h"
@@ -29,6 +31,8 @@
 #include "ui/panels/LayerTreeModel.h"
 #include "ui/panels/NavigatorPanel.h"
 
+#include <QDataStream>
+#include <QDir>
 #include <QAbstractButton>
 #include <QAction>
 #include <QComboBox>
@@ -168,6 +172,8 @@ public:
     QString exportPath;
     QStringList errors;
     std::optional<int> frameCount;           // Add Multiple's answer
+    std::optional<int> repeatTimes;          // Repeat …'s answer
+    std::pair<int, int> repeatAsked;         // the frames and tracks it was asked with
     std::optional<TimelineView> onionView;   // Onion Skin's answer
     std::optional<TimelineView> onionAsked;  // what it was asked with
 
@@ -185,6 +191,10 @@ protected:
     QString askExportPath(const QString&) override { return exportPath; }
     void showError(const QString&, const QString& text) override { errors << text; }
     std::optional<int> askFrameCount() override { return frameCount; }
+    std::optional<int> askRepeatTimes(int frames, int tracks) override {
+        repeatAsked = {frames, tracks};
+        return repeatTimes;
+    }
     std::optional<TimelineView> askOnionSkin(const TimelineView& now) override {
         onionAsked = now;
         return onionView;
@@ -225,6 +235,28 @@ protected:
 };
 
 // A controller of its own, on a panel of its own, for the dialogs' answers.
+// A second of a 200 Hz square wave: a WAV file of 16-bit mono at 8 kHz.
+QByteArray squareWave() {
+    constexpr quint32 kRate = 8000;
+    constexpr quint16 kSampleBytes = 2;
+    constexpr quint32 kDataBytes = kRate * kSampleBytes;
+    constexpr quint32 kHeaderBytes = 36;  // what follows the file's length, without the samples
+    constexpr quint32 kHalfWave = kRate / 400;
+    constexpr qint16 kLoudness = 8000;
+    QByteArray wav;
+    QDataStream out(&wav, QIODevice::WriteOnly);
+    out.setByteOrder(QDataStream::LittleEndian);
+    out.writeRawData("RIFF", 4);
+    out << quint32(kHeaderBytes + kDataBytes);
+    out.writeRawData("WAVEfmt ", 8);
+    out << quint32(16) << quint16(1) << quint16(1) << kRate << quint32(kDataBytes) << kSampleBytes << quint16(8 * kSampleBytes);
+    out.writeRawData("data", 4);
+    out << kDataBytes;
+    for (quint32 i = 0; i < kRate; ++i)
+        out << qint16(i / kHalfWave % 2 ? kLoudness : -kLoudness);
+    return wav;
+}
+
 struct ControllerRig {
     TimelinePanel panel;
     ScriptedAnimation controller{&panel, [](bool) { return test::systemFfmpeg(); }, nullptr};
@@ -852,6 +884,110 @@ TEST_F(TimelineUiTest, SpliceCutsTheSound) {
     constexpr double kWavBytesASecond = 48000 * 2 * 2;  // extractVideoSound's 48 kHz, 16-bit stereo
     constexpr double kLengthWithin = 0.03;              // s: AAC's frames, about 21 ms each, round a cut
     EXPECT_NEAR(a.sounds.front().data->size() / kWavBytesASecond, 1.0, kLengthWithin);
+    rig.controller.setDocument(nullptr);
+}
+
+// With a composite open the whole canvas is still what is written, its sounds too: the same file, open or closed.
+TEST_F(TimelineUiTest, AnOpenCompositeExportsVideo) {
+    if (!test::systemFfmpeg())
+        GTEST_SKIP() << "no FFmpeg on this machine";
+    QTemporaryDir dir;
+    ControllerRig rig;
+    ASSERT_TRUE(rig.doc.fillLayer(rig.doc.currentLayerId(), QColor(200, 30, 30)));
+    for (const QColor& c : {QColor(30, 30, 200), QColor(30, 160, 30)}) {
+        ASSERT_TRUE(rig.doc.newFrame());
+        ASSERT_TRUE(rig.doc.fillLayer(rig.doc.currentLayerId(), c));
+    }
+    ASSERT_TRUE(rig.controller.addSoundFile(QStringLiteral("/sounds/a.wav"), squareWave(), 1.0));
+    const auto drawn = std::ranges::find_if(rig.doc.animation().tracks, &AnimationTrack::isDrawn);
+    const int track = static_cast<int>(drawn - rig.doc.animation().tracks.begin());
+    const auto made = rig.doc.makeComposite({{track, 0}, {track, 1}});
+    ASSERT_TRUE(made);
+    ASSERT_TRUE(rig.doc.repeatComposite(track, 0, 6));
+    const auto written = [&](const QString& name) {
+        rig.controller.exportPath = dir.filePath(name);
+        EXPECT_TRUE(rig.controller.exportVideo()) << rig.controller.errors.join(QLatin1Char('\n')).toStdString();
+        QFile file(rig.controller.exportPath);
+        EXPECT_TRUE(file.open(QIODevice::ReadOnly));
+        return file.readAll();
+    };
+    const QByteArray closed = written(QStringLiteral("closed.mp4"));
+    const auto info = probeVideo(*test::systemFfmpeg(), rig.controller.exportPath);
+    ASSERT_TRUE(info);
+    EXPECT_TRUE(info.value().hasSound);
+    ASSERT_TRUE(rig.doc.openComposite(made.value()));
+    EXPECT_TRUE(rig.doc.animation().sounds.empty()) << "the canvas's sounds are set aside meanwhile";
+    EXPECT_EQ(written(QStringLiteral("open.mp4")), closed);
+    rig.controller.setDocument(nullptr);
+}
+
+// Cancel on Export Video's progress stops the export: no part of a file is left, it is no error, and the canvas can be exported again.
+TEST_F(TimelineUiTest, CancelStopsTheVideoExport) {
+    if (!test::systemFfmpeg())
+        GTEST_SKIP() << "no FFmpeg on this machine";
+    QTemporaryDir dir;
+    ControllerRig rig;
+    ASSERT_TRUE(rig.doc.newFrame());
+    ASSERT_TRUE(rig.doc.makeComposite({{0, 0}, {0, 1}}));
+    // Four of the longest blocks, seconds of writing: Cancel comes long before the end.
+    ASSERT_TRUE(rig.doc.setFramesHold({0}, AnimationFrame::kMaxBlockBeats));
+    for (int i = 0; i < 3; ++i)
+        ASSERT_TRUE(rig.doc.duplicateFrames({0}));
+    QStringList messages;
+    QObject::connect(&rig.controller, &AnimationController::message, [&](const QString& text) { messages << text; });
+    rig.controller.exportPath = dir.filePath(QStringLiteral("anim.mp4"));
+    {
+        const test::ProgressCancel cancel(rig.controller.exportPath);
+        EXPECT_FALSE(rig.controller.exportVideo());
+        EXPECT_TRUE(cancel.pressed);
+        EXPECT_EQ(cancel.title, QStringLiteral("Export Video"));
+        EXPECT_EQ(cancel.text, QStringLiteral("Writing the video …"));
+    }
+    EXPECT_EQ(messages, QStringList{QStringLiteral("Export cancelled")});
+    EXPECT_TRUE(rig.controller.errors.isEmpty());
+    EXPECT_TRUE(QDir(dir.path()).isEmpty()) << "part of a file was left";
+    ASSERT_TRUE(rig.doc.deleteFrames({1, 2, 3}));
+    ASSERT_TRUE(rig.doc.setFramesHold({0}, 2));
+    EXPECT_TRUE(rig.controller.exportVideo()) << rig.controller.errors.join(QLatin1Char('\n')).toStdString();
+    rig.controller.setDocument(nullptr);
+}
+
+// Cancel while Add Video reads the pictures: the canvas stays as it was, none of the pictures read stay in the cache, and it is no error.
+TEST_F(TimelineUiTest, CancelStopsReadingAVideo) {
+    const auto& tools = test::systemFfmpeg();
+    if (!tools)
+        GTEST_SKIP() << "no FFmpeg on this machine";
+    QTemporaryDir dir;
+    // Few pictures in a long clip, read at many a second: quick to make, seconds to read. Read to its end it would be refused, with more
+    // frames than a canvas can have.
+    const QString clip = dir.filePath(QStringLiteral("long.mp4"));
+    ASSERT_TRUE(runProcess(tools->ffmpeg,
+                           {QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-f"), QStringLiteral("lavfi"),
+                            QStringLiteral("-i"), QStringLiteral("testsrc2=s=64x48:rate=1"), QStringLiteral("-t"), QStringLiteral("1200"),
+                            QStringLiteral("-pix_fmt"), QStringLiteral("yuv420p"), clip},
+                           test::kPatternVideoTimeoutMs)
+                    .succeeded());
+    ControllerRig rig;
+    rig.controller.videoFile = clip;
+    AddVideoChoice choice;
+    choice.fps = 60;
+    rig.controller.videoChoice = choice;
+    QStringList refusals;
+    QObject::connect(&rig.controller, &AnimationController::refused, [&](const QString& text) { refusals << text; });
+    const QDir cache(VideoFrames::defaultCacheRoot());
+    const QStringList cachedBefore = cache.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    {
+        const test::ProgressCancel cancel;
+        EXPECT_FALSE(rig.controller.addVideo());
+        EXPECT_TRUE(cancel.pressed);
+        EXPECT_EQ(cancel.title, QStringLiteral("Add Video"));
+        EXPECT_EQ(cancel.text, QStringLiteral("Reading the video …"));
+    }
+    EXPECT_TRUE(rig.controller.errors.isEmpty()) << rig.controller.errors.join(QLatin1Char('\n')).toStdString();
+    EXPECT_TRUE(refusals.isEmpty()) << "it read on: " << refusals.join(QLatin1Char('\n')).toStdString();
+    EXPECT_EQ(cache.entryList(QDir::Dirs | QDir::NoDotAndDotDot), cachedBefore) << "pictures were left in the cache";
+    EXPECT_TRUE(rig.doc.animation().tracks.empty());
+    EXPECT_TRUE(rig.doc.newFrame()) << "and the canvas can be worked on";
     rig.controller.setDocument(nullptr);
 }
 
@@ -3187,12 +3323,16 @@ TEST_F(TimelineUiTest, TheTimelinesDialogsCantBeStretched) {
     onion.show();
     AddFramesDialog addFrames;
     addFrames.show();
+    RepeatFramesDialog repeatFrames(16, 2);
+    repeatFrames.show();
     settle();
     EXPECT_EQ(onion.minimumSize(), onion.maximumSize());
     EXPECT_EQ(addFrames.minimumSize(), addFrames.maximumSize());
+    EXPECT_EQ(repeatFrames.minimumSize(), repeatFrames.maximumSize());
     EXPECT_TRUE(test::saveScreenshot(video.grab(), QStringLiteral("dialog_add_video")));
     EXPECT_TRUE(test::saveScreenshot(onion.grab(), QStringLiteral("dialog_onion_skin")));
     EXPECT_TRUE(test::saveScreenshot(addFrames.grab(), QStringLiteral("dialog_add_frames")));
+    EXPECT_TRUE(test::saveScreenshot(repeatFrames.grab(), QStringLiteral("dialog_repeat_frames_two_tracks")));
 }
 
 // Feedback: "if i select a frame and have not clicked anywhere else, i should be able to delete the frame with the DEL key."
@@ -3924,6 +4064,101 @@ TEST(TimelineRig, TheAddMultipleFramesDialog) {
     EXPECT_EQ(dialog.count(), AddFramesDialog::kDefaultCount);
     count->setValue(12);
     EXPECT_EQ(dialog.count(), 12);
+}
+
+// Repeat …, straight under Duplicate in the Frame menu and without a key, is on when Duplicate is: with a canvas.
+TEST(TimelineRig, RepeatFollowsDuplicate) {
+    test::applyTheme();  // the pictures as the window shows them
+    ControllerRig rig;
+    QMenu* menu = qobject_cast<QToolButton*>(rig.panel.button(QStringLiteral("timelineFrameMenu")))->menu();
+    QAction* duplicate = rig.panel.action(QStringLiteral("timelineDuplicate"));
+    QAction* repeat = rig.panel.action(QStringLiteral("timelineRepeat"));
+    ASSERT_TRUE(duplicate && repeat);
+    EXPECT_EQ(menu->actions().indexOf(repeat), menu->actions().indexOf(duplicate) + 1);
+    EXPECT_EQ(repeat->text(), QStringLiteral("Repeat …"));
+    EXPECT_TRUE(repeat->shortcut().isEmpty());
+    EXPECT_TRUE(duplicate->isEnabled());
+    EXPECT_TRUE(repeat->isEnabled());
+    menu->popup(QPoint(0, 0));
+    menu->setActiveAction(repeat);
+    settle();
+    EXPECT_TRUE(test::saveScreenshot(menu->grab(), QStringLiteral("frame_menu_repeat")));
+    menu->hide();
+    rig.controller.setDocument(nullptr);
+    EXPECT_FALSE(duplicate->isEnabled());
+    EXPECT_FALSE(repeat->isEnabled());
+}
+
+// The selected frames of both tracks repeated as often as the question's answer says, in one undo step; Cancel adds none.
+TEST(TimelineRig, RepeatRepeatsTheSelection) {
+    ControllerRig rig;
+    ASSERT_TRUE(rig.doc.newFrame());
+    ASSERT_TRUE(rig.doc.newFrame());
+    const EditResult<int> upper = rig.doc.addTrack();
+    ASSERT_TRUE(upper);
+    FrameStrip* s = rig.panel.strip();
+    click(s, s->cellRect(0, 0).center());
+    click(s, s->cellRect(0, 1).center(), Qt::ControlModifier);
+    click(s, s->cellRect(upper.value(), 0).center(), Qt::ControlModifier);
+    ASSERT_EQ(s->selectedCells().size(), 3u);
+    const int steps = rig.doc.undoStack()->count();
+    use(&rig.panel, "timelineRepeat");
+    EXPECT_EQ(rig.controller.repeatAsked, std::pair(3, 2)) << "frames, tracks";
+    EXPECT_EQ(rig.doc.undoStack()->count(), steps) << "cancelled";
+    rig.controller.repeatTimes = 4;
+    use(&rig.panel, "timelineRepeat");
+    EXPECT_EQ(rig.doc.undoStack()->count(), steps + 1);
+    EXPECT_EQ(rig.doc.animation().tracks[0].frameCount(), 3 + 3 * 2);
+    EXPECT_EQ(rig.doc.animation().tracks[static_cast<std::size_t>(upper.value())].frameCount(), 1 + 3);
+}
+
+// More layers than a file holds: said in words about repeating, not Add Video's, and nothing is added.
+TEST(TimelineRig, RepeatPastLimitSaysWhy) {
+    ControllerRig rig;
+    QStringList said;
+    QObject::connect(&rig.controller, &AnimationController::refused, [&said](const QString& why) { said << why; });
+    rig.controller.repeatTimes = file_limits::kMaxLayers + 1;
+    use(&rig.panel, "timelineRepeat");
+    EXPECT_EQ(said,
+              QStringList{QStringLiteral("That would make more layers than a file holds (30000): repeat fewer frames, or fewer times.")});
+    EXPECT_EQ(rig.doc.frameCount(), 1);
+}
+
+// The Repeat Frames dialog starts at 3 times, takes 2 to 999, and says how many frames that adds as the number changes, keeping
+// its width.
+TEST(TimelineRig, TheRepeatFramesDialog) {
+    test::applyTheme();
+    RepeatFramesDialog dialog(8, 1);
+    dialog.show();
+    settle();
+    EXPECT_EQ(dialog.windowTitle(), QStringLiteral("Repeat Frames"));
+    auto* times = dialog.findChild<QSpinBox*>(QStringLiteral("repeatFramesTimes"));
+    auto* added = dialog.findChild<QLabel*>(QStringLiteral("repeatFramesAdded"));
+    ASSERT_TRUE(times && added);
+    EXPECT_EQ(dialog.times(), 3);
+    EXPECT_EQ(times->minimum(), 2);
+    EXPECT_EQ(times->maximum(), 999);
+    EXPECT_EQ(added->text(), QStringLiteral("Adds 16 frames after the selection."));
+    EXPECT_TRUE(test::saveScreenshot(dialog.grab(), QStringLiteral("dialog_repeat_frames")));
+    const QSize size = dialog.size();
+    times->setValue(times->maximum());
+    settle();
+    EXPECT_EQ(dialog.times(), 999);
+    EXPECT_EQ(added->text(), QStringLiteral("Adds 7984 frames after the selection."));
+    EXPECT_EQ(dialog.size(), size);
+    EXPECT_GE(added->width(), added->sizeHint().width()) << "the sentence whole, on its one line";
+}
+
+// One frame played twice adds "1 frame"; over several tracks the number is their sum, and it says so.
+TEST(TimelineRig, RepeatTextCountsTheFrames) {
+    const auto text = [](int frames, int tracks, int times) {
+        RepeatFramesDialog dialog(frames, tracks);
+        dialog.findChild<QSpinBox*>(QStringLiteral("repeatFramesTimes"))->setValue(times);
+        return dialog.findChild<QLabel*>(QStringLiteral("repeatFramesAdded"))->text();
+    };
+    EXPECT_EQ(text(1, 1, 2), QStringLiteral("Adds 1 frame after the selection."));
+    EXPECT_EQ(text(1, 1, 3), QStringLiteral("Adds 2 frames after the selection."));
+    EXPECT_EQ(text(16, 2, 3), QStringLiteral("Adds 32 frames after the selection, over 2 tracks."));
 }
 
 // Item 6: Shift+arrows move the selection's far edge from the frame clicked last, as a spreadsheet's do: the block between

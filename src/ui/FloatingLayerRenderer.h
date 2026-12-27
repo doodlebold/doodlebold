@@ -56,7 +56,8 @@ private:
     };
     static KernelRow kernelRow(transform::Interpolation quality);
     // Binds the program, the source and the kernels, and sets what every draw shares; endDraw puts the second unit back.
-    void beginDraw(const QMatrix4x4& docToClip, transform::Interpolation quality);
+    // `square` is the rectangle of the document whose unit square the draw maps places to.
+    void beginDraw(const QMatrix4x4& docToClip, transform::Interpolation quality, const QRectF& square);
     void endDraw();
     void uploadKernels();
     // A texture `size` in size with all its levels, holding `image` at `at` and nothing (transparent) round it.
@@ -76,6 +77,7 @@ private:
     GLuint m_kernels = 0;  // the smooth qualities' kernels, one row each (R32F)
     QSize m_docSize;
     QRect m_box;
+    QRect m_shown;  // what the source covers: the box and what the styles draw round it
     double m_opacity = 1.0;
 };
 

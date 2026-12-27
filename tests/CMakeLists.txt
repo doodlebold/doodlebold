@@ -1,8 +1,8 @@
 find_package(GTest REQUIRED)
 include(GoogleTest)
 
-# Labels pick what a test preset runs (CMakePresets.json): unit, threads, ui, tool-scripts, brush-pixels-subset, brush-pixels-all,
-# brush-pixels-cores and speed-budget. tools/README.md says which preset runs which.
+# Labels pick what a test preset runs (CMakePresets.json): unit, threads, ui, ui-opengl, tool-scripts, brush-pixels-subset,
+# brush-pixels-all, brush-pixels-cores and speed-budget. tools/README.md says which preset runs which.
 # The benches and hand-run probes are timing tools, not tests: built only when asked for, as tools/compare_brush_speed.py does.
 option(DOODLEBOLD_BUILD_BENCHES "Build the benches and hand-run probes, and their speed-budget tests" OFF)
 
@@ -20,6 +20,7 @@ add_executable(doodlebold_unit_tests
   unit/test_event_backlog.cpp
   unit/test_dab_tip.cpp
   unit/test_stamp_tip.cpp
+  unit/test_shrunk_pictures.cpp
   unit/test_mixing_pictures.cpp
   unit/test_water_color_checks.cpp
   unit/test_stroke_replay.cpp
@@ -47,6 +48,11 @@ add_executable(doodlebold_unit_tests
   unit/test_ffmpeg.cpp
   unit/test_app_identity.cpp
   unit/test_layer_ops.cpp
+  unit/test_layer_styles.cpp
+  unit/test_style_render.cpp
+  unit/test_style_pixels.cpp
+  unit/test_styles_on_canvas.cpp
+  unit/test_styles_in_files.cpp
   unit/test_mipmap_chain.cpp
   unit/test_view_navigator.cpp
   unit/test_view_text.cpp
@@ -66,6 +72,8 @@ add_executable(doodlebold_unit_tests
   unit/test_transform_session.cpp
   unit/test_transform_gpu_preview.cpp
   unit/test_doodle_format.cpp
+  unit/test_older_files.cpp
+  unit/test_random_saves.cpp
   unit/test_split_tile_codec.cpp
   unit/test_modelled_tile_codec.cpp
   unit/test_safe_save.cpp
@@ -84,6 +92,7 @@ add_executable(doodlebold_unit_tests
   unit/test_psd_format.cpp
   unit/test_canvas_background.cpp
   unit/test_new_canvas.cpp
+  unit/test_canvas_memory.cpp
   unit/test_jpeg_codec.cpp
   unit/test_jpeg_preview.cpp
   unit/test_timelapse.cpp
@@ -92,6 +101,11 @@ add_executable(doodlebold_unit_tests
   unit/test_update_check.cpp
   unit/test_effects.cpp
   unit/test_recovery_store.cpp
+  unit/test_composites.cpp
+  unit/test_cell_thumbnail.cpp
+  unit/test_composite_playback.cpp
+  unit/test_composite_files.cpp
+  unit/ThreadCheck.h
   unit/IoTestSupport.h
   unit/FfmpegTestSupport.h
   unit/GifTestSupport.h
@@ -108,6 +122,8 @@ if(DOODLEBOLD_SANITIZE MATCHES "thread" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_sources(doodlebold_unit_tests PRIVATE TsanClockJoin.cpp)
 endif()
 target_compile_definitions(doodlebold_unit_tests PRIVATE DOODLEBOLD_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+set_source_files_properties(unit/test_style_pixels.cpp PROPERTIES
+  COMPILE_DEFINITIONS DOODLEBOLD_STYLE_PIXELS_OUT="${CMAKE_CURRENT_BINARY_DIR}/style-pixels-differences")
 doodlebold_set_warnings(doodlebold_unit_tests)
 # Format plugins for test_plugin_loader, each in a folder of its own.
 set(test_plugins "${CMAKE_CURRENT_BINARY_DIR}/test-plugins")
@@ -211,9 +227,9 @@ doodlebold_set_warnings(doodlebold_modelled_codec_tests)
 gtest_discover_tests(doodlebold_modelled_codec_tests DISCOVERY_MODE PRE_TEST TEST_PREFIX "BuiltAsTests." PROPERTIES LABELS unit)
 
 # UI tests: need QApplication (offscreen platform), so they live in their own executable.
-add_executable(doodlebold_ui_tests ui/test_document_tabs.cpp ui/test_color_panel.cpp ui/test_text_layers.cpp ui/test_platform.cpp ui/test_theme.cpp ui/test_value_bar.cpp ui/test_glass_popups.cpp ui/test_dialog_glass.cpp ui/test_brush_resource_rows.cpp ui/test_timelapse_ui.cpp ui/test_timeline_ui.cpp ui/test_frames_menu.cpp ui/test_layer_panel.cpp
-                               ui/test_canvas_background_stroke.cpp ui/test_navigator_panel.cpp ui/test_tool_panel.cpp ui/test_selection_tools.cpp ui/test_selection_menus.cpp ui/test_file_ui.cpp ui/test_menus.cpp ui/test_options.cpp ui/test_memory_notice.cpp ui/test_update_notice.cpp ui/test_quick_bar.cpp ui/test_window_margins.cpp ui/test_panel_divider.cpp ui/test_panel_layout.cpp ui/test_button_tips.cpp ui/test_about.cpp ui/test_crash_report.cpp ui/test_toast.cpp ui/test_held_keys.cpp ui/test_quick_shapes.cpp ui/test_effects_ui.cpp ui/test_recovery.cpp
-                               ui/test_resources_page.cpp ui/test_bucket_and_keys.cpp ui/test_tool_tips.cpp ui/test_canvas_display.cpp ui/test_canvas_size_dialogs.cpp ui/test_small_display.cpp ui/test_ui_size.cpp ui/test_screen_fit.cpp ui/test_gif_ui.cpp ui/test_dialog_wheel.cpp ui/test_detected_tablet.cpp ui/test_floating_textures.cpp
+add_executable(doodlebold_ui_tests ui/test_document_tabs.cpp ui/test_color_panel.cpp ui/test_text_layers.cpp ui/test_platform.cpp ui/test_theme.cpp ui/test_value_bar.cpp ui/test_glass_popups.cpp ui/test_dialog_glass.cpp ui/test_brush_resource_rows.cpp ui/test_timelapse_ui.cpp ui/test_timeline_ui.cpp ui/test_composites_ui.cpp ui/test_frames_menu.cpp ui/test_layer_panel.cpp ui/test_layer_styles_ui.cpp
+                               ui/test_canvas_background_stroke.cpp ui/test_navigator_panel.cpp ui/test_tool_panel.cpp ui/test_selection_tools.cpp ui/test_selection_menus.cpp ui/test_file_ui.cpp ui/test_menus.cpp ui/test_options.cpp ui/test_memory_notice.cpp ui/test_update_notice.cpp ui/test_quick_bar.cpp ui/test_window_margins.cpp ui/test_panel_divider.cpp ui/test_panel_layout.cpp ui/test_button_tips.cpp ui/test_about.cpp ui/test_crash_report.cpp ui/test_toast.cpp ui/test_held_keys.cpp ui/test_quick_shapes.cpp ui/test_shift_line.cpp ui/test_effects_ui.cpp ui/test_recovery.cpp
+                               ui/test_resources_page.cpp ui/test_bucket_and_keys.cpp ui/test_tool_tips.cpp ui/test_canvas_display.cpp ui/test_canvas_on_gl.cpp ui/CanvasFrames.h ui/test_canvas_size_dialogs.cpp ui/test_small_display.cpp ui/test_ui_size.cpp ui/test_screen_fit.cpp ui/test_gif_ui.cpp ui/test_dialog_wheel.cpp ui/test_detected_tablet.cpp ui/test_floating_textures.cpp
                                ui/ScreenshotSupport.h ui/CrashStack.h ui/CrashStack.cpp
                                ${CMAKE_SOURCE_DIR}/resources/doodlebold.qrc)  # icons and theme, as in the app
 target_link_libraries(doodlebold_ui_tests PRIVATE doodlebold_ui GTest::gtest $<$<PLATFORM_ID:Windows>:dbghelp>)
@@ -233,15 +249,13 @@ target_compile_definitions(doodlebold_ui_tests PRIVATE DOODLEBOLD_SCREENS_DIR="$
 # Eight shards run side by side; each gets its own home so the tests that reset settings never meet. DOODLEBOLD_UI_SHARD does the
 # same on Windows, for the program a test starts too, which runs without gtest's sharding.
 set(DOODLEBOLD_UI_SHARDS 8)
-# Qt's own Linux builds have no OpenGL in the offscreen platform: there the UI tests need xcb on a virtual X display.
-set(DOODLEBOLD_UI_TEST_PLATFORM "offscreen" CACHE STRING "Qt platform the UI tests run on")
 math(EXPR last_shard "${DOODLEBOLD_UI_SHARDS} - 1")
 foreach(shard RANGE ${last_shard})
   set(home "${CMAKE_CURRENT_BINARY_DIR}/ui-shard-${shard}")
   file(MAKE_DIRECTORY "${home}")
   add_test(NAME doodlebold_ui_tests_${shard} COMMAND doodlebold_ui_tests)
   set_tests_properties(doodlebold_ui_tests_${shard} PROPERTIES LABELS ui ENVIRONMENT
-    "QT_QPA_PLATFORM=${DOODLEBOLD_UI_TEST_PLATFORM};GTEST_TOTAL_SHARDS=${DOODLEBOLD_UI_SHARDS};GTEST_SHARD_INDEX=${shard};DOODLEBOLD_UI_SHARD=${shard};HOME=${home};XDG_CONFIG_HOME=${home}/config;XDG_DATA_HOME=${home}/data;XDG_CACHE_HOME=${home}/cache")
+    "QT_QPA_PLATFORM=offscreen;GTEST_TOTAL_SHARDS=${DOODLEBOLD_UI_SHARDS};GTEST_SHARD_INDEX=${shard};DOODLEBOLD_UI_SHARD=${shard};HOME=${home};XDG_CONFIG_HOME=${home}/config;XDG_DATA_HOME=${home}/data;XDG_CACHE_HOME=${home}/cache")
 endforeach()
 # The small-display tests (ui/test_small_display.cpp), which skip in the shards: a laptop's 1920 x 1080 screen at 150 %, which only
 # the offscreen platform makes from a file, with the UI size at 75 %.
@@ -266,6 +280,19 @@ foreach(size_screen "75;desktop-1920x1080" "150;desktop-2880x1620")
   set_tests_properties(doodlebold_ui_at_${size} PROPERTIES LABELS ui ENVIRONMENT
     "QT_QPA_PLATFORM=offscreen;DOODLEBOLD_TEST_SCREEN=${screen}.json;DOODLEBOLD_TEST_UI_SIZE=${size};DOODLEBOLD_UI_SHARD=at-${size};HOME=${home};XDG_CONFIG_HOME=${home}/config;XDG_DATA_HOME=${home}/data;XDG_CACHE_HOME=${home}/cache")
 endforeach()
+# The UI tests that need OpenGL, which skip or check less in the shards: Qt's own Linux builds have none in the offscreen platform. On
+# a virtual X display this entry starts itself, never the desktop's, with Mesa's software renderer. Only the tests whose names end in
+# OnGl (ui/CanvasFrames.h): on that renderer the playback tests miss their wall-clock beats. The linux-ui-gl preset runs it.
+# Without xvfb-run it fails there, rather than leave them out unseen.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  set(home "${CMAKE_CURRENT_BINARY_DIR}/ui-on-gl")
+  file(MAKE_DIRECTORY "${home}")
+  add_test(NAME doodlebold_ui_on_gl COMMAND xvfb-run -a -s "-screen 0 1920x1080x24"
+           $<TARGET_FILE:doodlebold_ui_tests> --gtest_filter=*OnGl)
+  # A skip fails the test: it means there was no OpenGL.
+  set_tests_properties(doodlebold_ui_on_gl PROPERTIES LABELS ui-opengl FAIL_REGULAR_EXPRESSION "\\[  SKIPPED \\]" ENVIRONMENT
+    "QT_QPA_PLATFORM=xcb;LIBGL_ALWAYS_SOFTWARE=1;DOODLEBOLD_UI_SHARD=on-gl;HOME=${home};XDG_CONFIG_HOME=${home}/config;XDG_DATA_HOME=${home}/data;XDG_CACHE_HOME=${home}/cache")
+endif()
 # On Windows the offscreen platform looks for fonts only in Qt's own lib/fonts, which Qt no longer ships, so the Text tool's font
 # list held almost nothing and its tests skipped or failed: the UI tests read the system's fonts instead, as fontconfig gives them on
 # Linux.
@@ -358,7 +385,9 @@ endif()
 # fixtures/brush-pixels, to the bit. brush-pixels-all runs every case in parts, so a failure names its tools; one at a time, as each
 # uses every core and the widest strokes hold up to about 2.6 GB. brush-pixels-subset is the part worth running before every commit:
 # every tool at 200 px and at 1500 px over paint, two stabilizer sweeps, and every bristle tool's Round Bristle at 200 px.
-# brush-pixels-cores paints every case again on 2 and on 4 threads, as machines with that many cores do: the pixels mustn't depend on it.
+# brush-pixels-cores paints every case again on 2 and on 4 threads, as machines with that many cores do: the pixels mustn't depend on
+# it. In the same parts, each counting for the threads it paints on, so they run side by side where the jobs allow: 121 s with 8 jobs,
+# 294 with 3. The four largest together, the most that 8 jobs allow, hold 2.8 GiB.
 add_executable(doodlebold_brush_pixels unit/brush_pixels.cpp)
 target_link_libraries(doodlebold_brush_pixels PRIVATE doodlebold_core)
 target_compile_definitions(doodlebold_brush_pixels PRIVATE DOODLEBOLD_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
@@ -367,8 +396,12 @@ doodlebold_set_warnings(doodlebold_brush_pixels)
 set(DOODLEBOLD_BRUSH_PIXELS_CHECKSUMS "checksums.txt" CACHE STRING "The checksum file in tests/fixtures/brush-pixels to compare with")
 set(brush_pixels_check doodlebold_brush_pixels --check ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/brush-pixels
     --checksums ${DOODLEBOLD_BRUSH_PIXELS_CHECKSUMS} --out ${CMAKE_CURRENT_BINARY_DIR}/brush-pixels-differences)
-foreach(part grid/pencil- grid/brush- grid/watercolor- grid/marker- grid/eraser- grid/blur- grid/smudge- grid/pixelart- grid/clone-
-             forms/ stabilizer/ background/ recorded/ backlog/ settings/ bristles/)
+set(brush_pixels_parts grid/pencil- grid/brush- grid/watercolor- grid/marker- grid/eraser- grid/blur- grid/smudge- grid/pixelart-
+    grid/clone- forms/ stabilizer/ background/ recorded/ backlog/ settings/ bristles/)
+# A case that no part takes would never be painted.
+add_test(NAME brush_pixels_parts COMMAND doodlebold_brush_pixels --parts ${brush_pixels_parts})
+set_tests_properties(brush_pixels_parts PROPERTIES LABELS "brush-pixels-all;brush-pixels-cores")
+foreach(part IN LISTS brush_pixels_parts)
   string(REGEX REPLACE "[-/]$" "" name ${part})
   string(REPLACE "/" "_" name ${name})
   add_test(NAME brush_pixels_${name} COMMAND ${brush_pixels_check} --only ${part})
@@ -381,10 +414,12 @@ foreach(part name IN ZIP_LISTS subset_parts subset_names)
   set_tests_properties(brush_pixels_subset_${name} PROPERTIES LABELS brush-pixels-subset RUN_SERIAL TRUE)
 endforeach()
 foreach(cores 2 4)
-  add_test(NAME brush_pixels_on_${cores}_cores COMMAND ${brush_pixels_check} --cores ${cores})
-  # Each counts for the cores it paints on, not the whole machine, so the two run side by side: 185 s together against 281 s one
-  # after the other, 1.5 GiB at most (test and tooling research).
-  set_tests_properties(brush_pixels_on_${cores}_cores PROPERTIES LABELS brush-pixels-cores PROCESSORS ${cores})
+  foreach(part IN LISTS brush_pixels_parts)
+    string(REGEX REPLACE "[-/]$" "" name ${part})
+    string(REPLACE "/" "_" name ${name})
+    add_test(NAME brush_pixels_on_${cores}_cores_${name} COMMAND ${brush_pixels_check} --only ${part} --cores ${cores})
+    set_tests_properties(brush_pixels_on_${cores}_cores_${name} PROPERTIES LABELS brush-pixels-cores PROCESSORS ${cores})
+  endforeach()
 endforeach()
 
 # The Python tools' own tests (among them the brush pictures no golden case paints) and the lints of the UI's theme tokens, the

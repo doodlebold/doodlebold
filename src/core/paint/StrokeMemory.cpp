@@ -70,13 +70,29 @@ Footprint toolFootprintOf(const BrushSettings& settings) {
 // A texture's grain is kept for each tile the stroke reaches, a float a pixel (PaperGrain::keptSharesOf): 64 × 64 × 4 bytes.
 constexpr double kGrainPerTile = Tile::kSize * Tile::kSize * sizeof(float);
 
-// With a texture, its kept grain too. The Pixel Art Pen reads none, and `Layer paper` has no picture of its own.
+// How often a stroke that goes on filling a texture has gone over each pixel of a tile it reaches: a whole number a pixel, and another for
+// how thin its paint was there (StrokePasses), which the Marker never has.
+constexpr double kPassesPerTile = Tile::kSize * Tile::kSize * sizeof(std::int32_t);
+double passesPerTileOf(const BrushSettings& settings) {
+    // Its soft Shapes without a form take the paper dab by dab and count none.
+    if (settings.edge < kEdgePresets - 1 && settings.form == BrushResourceLibrary::kSimpleCircle)
+        return 0.0;
+    switch (settings.tool) {
+    case ToolType::Brush:
+    case ToolType::WaterColor: return 2 * kPassesPerTile;
+    case ToolType::Marker: return kPassesPerTile;
+    default: return 0.0;
+    }
+}
+
+// With a texture, its kept grain and the stroke's passes too. The Pixel Art Pen reads none, and `Layer paper` has no picture of its own.
 Footprint footprintOf(const BrushSettings& settings) {
     Footprint footprint = toolFootprintOf(settings);
     const bool grained = settings.tool != ToolType::PixelArtPen && settings.texture != BrushResourceLibrary::kNoTexture &&
                          settings.texture != BrushResourceLibrary::kLayerPaper;
     if (grained)
-        footprint.perTile += settings.tool == ToolType::Brush ? 2 * kGrainPerTile : kGrainPerTile;  // the Brush keeps its whole coat too
+        footprint.perTile += passesPerTileOf(settings) +
+                             (settings.tool == ToolType::Brush ? 2 * kGrainPerTile : kGrainPerTile);  // the Brush keeps its whole coat too
     return footprint;
 }
 

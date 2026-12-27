@@ -30,6 +30,8 @@ Painting stops at the canvas's edge, though a layer keeps what was moved past it
   (`DabTipMixing.inc`).
 - **The Water Color and Marker melt sees the edge go on.** Past the edge, the melt reads the edge's pixels again
   (`readRow`, `cellAverage`, `DabTipBlur.inc`).
+- **The Brush's grid keeps points one past the right and bottom edge.** The last pixels are read between them and the last point on
+  the canvas ([dab-tip.md](dab-tip.md#the-brushs-grid-and-edges)). They're kept for the stroke alone: no pixel or tile is made there.
 - **The Clone Stamp copies only from the canvas** (`StrokeMerge.cpp`).
 
 ## Pages
@@ -37,6 +39,7 @@ Painting stops at the canvas's edge, though a layer keeps what was moved past it
 | Page | Source |
 | --- | --- |
 | [stroke-smoother.md](stroke-smoother.md) | `src/core/paint/StrokeSmoother.cpp` |
+| [shape-preview.md](shape-preview.md) | `src/core/paint/ShapePreview.cpp`: what a Quick Shape shows while it changes |
 | [rebuilt-stroke.md](rebuilt-stroke.md) | `src/core/stroke/RebuiltStroke.cpp` |
 | [stamp-tip.md](stamp-tip.md) | `src/core/stroke/StampTip.cpp` |
 | [stamp-form.md](stamp-form.md) | `src/core/stroke/StampForm.cpp` |
@@ -44,9 +47,12 @@ Painting stops at the canvas's edge, though a layer keeps what was moved past it
 | [bristles.md](bristles.md) | `src/core/stroke/Bristles.h` |
 | [brush-dab.md](brush-dab.md) | `src/core/stroke/BrushDab.h` |
 | [paper-grain.md](paper-grain.md) | `src/core/stroke/PaperGrain.cpp` |
+| [shrunk-pictures.md](shrunk-pictures.md) | `src/core/stroke/ShrunkPictures.cpp`, `ShrunkPictures.h` |
 | [stroke-merge.md](stroke-merge.md) | `src/core/stroke/StrokeMerge.cpp`, `StrokeMerge.h` |
+| [stroke-passes.md](stroke-passes.md) | `src/core/stroke/StrokePasses.cpp`, `StrokePasses.h` |
 | [stroke-worker.md](stroke-worker.md) | `src/core/stroke/StrokeWorker.cpp` |
 | [blend-ops.md](blend-ops.md) | `src/core/layers/BlendOps.cpp`: the layer blend modes, which the compositor uses |
+| [layer-styles.md](layer-styles.md) | `src/core/layers/LayerStyles.h`, `StylePlanes.cpp`, `StyleRender.cpp`: the Layer Styles, which the compositor draws, and their dialog in `src/ui` |
 
 ## Terms
 

@@ -8,6 +8,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QStyleOption>
+#include <QTextLayout>
 
 #include <algorithm>
 #include <tuple>
@@ -70,6 +71,23 @@ QRect buttonRect(const QRect& bar, int slot) {
                  DoodleboldStyle::kButtonSize, DoodleboldStyle::kButtonSize);
 }
 
+QPen markPen(const QColor& colour) {
+    QPen pen(colour, Theme::kGlyphStroke);
+    pen.setCapStyle(Qt::RoundCap);
+    pen.setJoinStyle(Qt::RoundJoin);
+    return pen;
+}
+
+// The tick of a check box and of a menu's item, in a box of the indicator's size.
+void drawTick(QPainter* p, const QRectF& box, const QColor& colour) {
+    p->save();
+    p->setRenderHint(QPainter::Antialiasing);
+    p->setPen(markPen(colour));
+    const auto at = [&box](double x, double y) { return box.topLeft() + QPointF(box.width() * x, box.height() * y); };
+    p->drawPolyline(QPolygonF({at(0.24, 0.52), at(0.43, 0.71), at(0.76, 0.30)}));
+    p->restore();
+}
+
 void drawButton(QPainter* p, const QRect& r, QStyle::SubControl which, bool hover, bool pressed, bool active) {
     p->save();
     p->setRenderHint(QPainter::Antialiasing);
@@ -102,6 +120,29 @@ void drawButton(QPainter* p, const QRect& r, QStyle::SubControl which, bool hove
     p->restore();
 }
 
+// The title with an open composite's name in its colour, and the "›" before it quiet. `bar.text` is `title` as Qt cut it at its
+// end.
+void drawMarkedTitle(QPainter& p, const QRect& at, const QStyleOptionTitleBar& bar, const QString& title,
+                     const DoodleboldStyle::TitleMark& mark) {
+    const QFont strong = Theme::font(Theme::TextRole::BodyStrong);
+    const QString name = title.mid(mark.start, mark.length);
+    const int wider = std::max(0, QFontMetrics(strong).horizontalAdvance(name) - p.fontMetrics().horizontalAdvance(name));
+    const QString shown = p.fontMetrics().elidedText(bar.text, Qt::ElideRight, at.width() - wider);
+    // Only what is left of the name: the "…" of a cut title is no part of it.
+    const auto same = std::ranges::mismatch(shown, title).in1 - shown.begin();
+    const int left = std::clamp(static_cast<int>(same) - mark.start, 0, mark.length);
+
+    QTextLayout::FormatRange quiet{mark.separator, 1, {}}, coloured{mark.start, left, {}};
+    quiet.format.setForeground(Theme::color(Token::TextMuted));
+    coloured.format.setForeground(mark.colour);
+    coloured.format.setFont(strong);
+    QTextLayout line(shown, p.font());
+    line.setFormats({quiet, coloured});
+    line.beginLayout();
+    const QTextLine only = line.createLine();
+    line.endLayout();
+    line.draw(&p, QPointF(at.left() + (at.width() - only.naturalTextWidth()) / 2.0, at.top() + (at.height() - only.height()) / 2.0));
+}
 }
 
 int DoodleboldStyle::styleHint(StyleHint hint, const QStyleOption* option, const QWidget* widget, QStyleHintReturn* data) const {
@@ -212,7 +253,11 @@ void DoodleboldStyle::drawComplexControl(ComplexControl control, const QStyleOpt
             const QRect label = subControlRect(CC_TitleBar, bar, SC_TitleBarLabel, widget);
             painter->setPen(Theme::color(active ? Token::Text : Token::TextMuted));
             painter->setFont(widget ? widget->font() : painter->font());
-            painter->drawText(label, Qt::AlignCenter, painter->fontMetrics().elidedText(bar->text, Qt::ElideMiddle, label.width()));
+            const QVariant mark = widget ? widget->property(kTitleMarkProperty) : QVariant();
+            if (mark.isValid())
+                drawMarkedTitle(*painter, label, *bar, widget->windowTitle(), mark.value<TitleMark>());
+            else
+                painter->drawText(label, Qt::AlignCenter, painter->fontMetrics().elidedText(bar->text, Qt::ElideMiddle, label.width()));
             for (const SubControl b : buttonsFromRight(*bar))
                 drawButton(painter, subControlRect(CC_TitleBar, bar, b, widget), b,
                            (bar->activeSubControls & b) && (bar->state & State_MouseOver),
@@ -323,6 +368,11 @@ QPixmap DoodleboldStyle::generatedIconPixmap(QIcon::Mode mode, const QPixmap& pi
 void DoodleboldStyle::drawPrimitive(PrimitiveElement element, const QStyleOption* option, QPainter* painter, const QWidget* widget) const {
     if (element == PE_IndicatorDockWidgetResizeHandle)
         return;
+    if (element == PE_IndicatorMenuCheckMark) {
+        // Fusion's is drawn without smoothing, which shows as steps at this size.
+        drawTick(painter, option->rect, option->palette.text().color());
+        return;
+    }
     if (element == PE_IndicatorCheckBox || element == PE_IndicatorRadioButton) {
         const bool enabled = option->state & State_Enabled;
         const bool on = option->state & State_On;
@@ -345,19 +395,20 @@ void DoodleboldStyle::drawPrimitive(PrimitiveElement element, const QStyleOption
         } else {
             const double radius = Theme::kRadiusXs;  // a rounded square: at the small radius it looked like a radio button
             if (on || partly) {
-                painter->setPen(QPen(accent, Theme::kBorder));
+                // In a list's selected row, itself in the accent colour, the text's colour round it keeps the box in sight.
+                painter->setPen(
+                    QPen(enabled && (option->state & State_Selected) ? Theme::color(Token::AccentText) : accent, Theme::kBorder));
                 painter->setBrush(accent);
             }
             painter->drawRoundedRect(box, radius, radius);
-            QPen mark(Theme::color(enabled ? Token::AccentText : Token::TextDisabled), Theme::kGlyphStroke);
-            mark.setCapStyle(Qt::RoundCap);
-            mark.setJoinStyle(Qt::RoundJoin);
-            painter->setPen(mark);
-            const auto at = [&box](double x, double y) { return box.topLeft() + QPointF(box.width() * x, box.height() * y); };
-            if (on)
-                painter->drawPolyline(QPolygonF({at(0.24, 0.52), at(0.43, 0.71), at(0.76, 0.30)}));
-            else if (partly)
+            const QColor mark = Theme::color(enabled ? Token::AccentText : Token::TextDisabled);
+            if (on) {
+                drawTick(painter, box, mark);
+            } else if (partly) {
+                painter->setPen(markPen(mark));
+                const auto at = [&box](double x, double y) { return box.topLeft() + QPointF(box.width() * x, box.height() * y); };
                 painter->drawLine(at(0.27, 0.5), at(0.73, 0.5));
+            }
         }
         painter->restore();
         return;

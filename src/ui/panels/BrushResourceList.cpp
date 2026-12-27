@@ -1,6 +1,7 @@
 #include "ui/panels/BrushResourceList.h"
 
 #include "core/io/PictureFormats.h"
+#include "ui/FileDrop.h"
 #include "ui/Theme.h"
 
 #include <QApplication>
@@ -148,6 +149,7 @@ QString BrushResourceList::kindLabel(ResourceKind kind) {
     case ResourceKind::Bristle: return tr("Bristle");
     case ResourceKind::Texture: return tr("Texture");
     case ResourceKind::PaperTexture: return tr("Paper texture");
+    case ResourceKind::Pattern: return tr("Pattern");
     }
     return {};
 }
@@ -159,6 +161,7 @@ QString BrushResourceList::importLabel(ResourceKind kind) {
     case ResourceKind::Bristle: return tr("Import Bristle Picture ...");
     case ResourceKind::Texture: return tr("Import Texture ...");
     case ResourceKind::PaperTexture: return tr("Import Paper Texture ...");
+    case ResourceKind::Pattern: break;  // no list of this class holds them
     }
     return {};
 }
@@ -258,7 +261,7 @@ QString BrushResourceList::askFile(ResourceKind kind) {
 
 void BrushResourceList::dragEnterEvent(QDragEnterEvent* event) {
     if (m_library && !droppedImage(event->mimeData()).isEmpty())
-        event->acceptProposedAction();
+        acceptFilesAsCopy(event);
     else
         QComboBox::dragEnterEvent(event);
 }
@@ -269,7 +272,7 @@ void BrushResourceList::dropEvent(QDropEvent* event) {
         QComboBox::dropEvent(event);
         return;
     }
-    event->acceptProposedAction();
+    acceptFilesAsCopy(event);
     importFile(m_importKinds.front(), path);  // a form dropped is a tip shape, the plainest kind
 }
 

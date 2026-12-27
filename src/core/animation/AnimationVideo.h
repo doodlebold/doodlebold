@@ -15,6 +15,7 @@
 #include <list>
 #include <memory>
 #include <span>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -145,9 +146,35 @@ struct AnimationExportPlan {
     QSize size;
     FrameRate rate;
     std::vector<int> beats;  // for each beat, the beat whose picture it shows (the first of a run showing the same frames)
+    // The same for the pictures composed (exportAnimation), whose runs are longer: beats that differ only in which empty frame of a
+    // track they show look the same, so an empty track with a frame a beat over a held drawing composes nothing more. Apart from
+    // `beats`, which a GIF's pictures are made from (planGifExport): there a longer run would change the file.
+    std::vector<int> pictures;
+    Animation animation;  // what the beats show, for telling a picture that comes back (a loop's copied frames) from a new one
     double seconds() const { return rate.fps() > 0 ? double(beats.size()) / rate.fps() : 0.0; }
 };
 AnimationExportPlan planAnimationExport(const Animation& animation, const QSize& canvas);
+
+// Tells beats of an animation whose picture comes back (a loop's copied frames, a block's repeats) from new ones, for exports that
+// use a picture again only where composing it would give the same bytes. The animation must outlive it: it holds the frames.
+class BeatLooks {
+public:
+    explicit BeatLooks(const Animation& animation) : m_animation(animation) {}
+    // The same number for beats that look alike, and seldom for others: from a few of their pixels, to find the ones to compare.
+    std::uint64_t glanceAt(int beat);
+    // Whether the two look alike: every layer they show compared whole.
+    bool same(int a, int b) const;
+    // Whether a frame it shows couldn't be read whole: a picture of it is not to be used again, as a later read may bring back what
+    // is missing. Known once the beat has been composed.
+    bool damaged(int beat) const;
+
+private:
+    std::uint64_t glanceOf(const FrameHandle& handle);
+
+    const Animation& m_animation;
+    // A frame's glance, worked out once: a loop shows it again and again, and the frame store may have let go of it since.
+    std::unordered_map<const FrameLayers*, std::uint64_t> m_glances;
+};
 FrameRate frameRateOf(double fps);
 // The mix of the clips, each delayed to its start, as loud as its gain (0 … 1 of its file, Animation::gainOf; the same count
 // as the clips), and cut at the end of the animation. Writes the clips' files into folder.
@@ -159,9 +186,15 @@ struct AnimationExportResult {
     bool cancelled = false;
     QString error;
 };
-// Blocking: run it on a worker thread. `picture` gives frame i as the canvas shows it without onion skins.
+// Bytes of finished pictures an export keeps in case they come back (exportAnimation): 256 MB, 32 pictures at 1080p or 8 at 4K, so
+// a loop of 20 to 30 drawings repeated by copying it is composed once at 1080p; of a longer one, that many are. 512 MB was tried:
+// more memory, for loops that are rarely so long.
+inline constexpr qint64 kKeptPictureBytes = qint64(256) << 20;
+// Blocking: run it on a worker thread. `picture` gives frame i as the canvas shows it without onion skins, for beats in order. It is
+// asked once for beats that look the same, one after another or, while `keptBytes` of pictures last, coming back later; every beat is
+// still sent to FFmpeg.
 AnimationExportResult exportAnimation(const FfmpegTools& tools, const AnimationExportPlan& plan, EncodeSettings settings,
                                       const AudioPlan& audio, const std::function<QImage(int frame)>& picture,
-                                      const VideoProgress& progress);
+                                      const VideoProgress& progress, qint64 keptBytes = kKeptPictureBytes);
 
 }

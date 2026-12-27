@@ -39,6 +39,8 @@ public:
     // Tests only: called on a worker each time it wakes for a run, with the run's number, before it claims any of the run's jobs, so
     // a test can hold a worker there past the run's end. Set it before the pool's first run, and only once.
     void setAfterWakingForTests(std::function<void(unsigned run)> afterWaking);
+    // Tests only: how many runs woke the workers so far, to check that work was shared out, or wasn't.
+    unsigned runsForTests();
 
 private:
     void work();

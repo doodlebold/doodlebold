@@ -115,6 +115,8 @@ StampTip stampTipOf(const RoundTip& tip) {
     stamps.form = tip.form;
     stamps.paperPerStamp = tip.paperPerStamp;
     stamps.coatBuildsThroughPaper = tip.coatBuildsThroughPaper;
+    stamps.blotPaper = tip.blotPaper;
+    stamps.blotLeastShare = tip.blotLeastShare;
     stamps.bristles = tip.bristles;
     stamps.bristleSpread = tip.bristleSpread;
     stamps.hairRadius = tip.hairRadius;
@@ -260,6 +262,12 @@ TilePtr RoundTipEvaluator::paintedTile(TileCoord coord) const {
     if (m_stamps && m_stamps->laysDirect())
         return m_stamps->paintedTile(coord);
     return m_dabs ? m_dabs->tile(coord) : nullptr;
+}
+
+std::function<void(int, int, TilePasses&)> RoundTipEvaluator::paintedPasses(TileCoord coord) const {
+    if (!m_dabs)
+        return {};
+    return [dabs = &*m_dabs, coord](int top, int bottom, TilePasses& out) { dabs->passes(coord, top, bottom, out); };
 }
 
 std::function<bool(float*)> RoundTipEvaluator::paintedOutline(TileCoord coord) const {

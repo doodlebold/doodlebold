@@ -35,6 +35,9 @@ QFrame* sectionCard(const QString& title, QVBoxLayout*& body);
 // Secondary text (TextMuted), wrapped: hints, help under an option, a dialog's subtitle.
 QLabel* mutedLabel(const QString& text, QWidget* parent = nullptr);
 
+// A line across a dialog between two parts of it, as a menu's separators are.
+QFrame* divider(QWidget* parent = nullptr);
+
 // The two densities of Theme.h: comfortable in a dialog, compact everywhere else.
 enum class Density { Compact, Comfortable };
 
@@ -49,6 +52,10 @@ QLabel* rightLabel(const QString& text, QWidget* parent);
 QLineEdit* numberEdit(const QString& name, QWidget* parent);
 // The number in such a field; none unless it is above zero.
 std::optional<double> parseNumber(const QString& text);
+
+// A dialog's line of text that follows what is typed. It asks for the width of `longest`, whatever it holds, so the dialog keeps its
+// size; without one, for none, and takes what its column has. A text too long for it ends in "…".
+QLabel* readoutLabel(const QString& name, QWidget* parent, const QString& longest = {});
 
 // The tool button's one size: a compact control square with a medium icon.
 void toolButton(QAbstractButton* button);

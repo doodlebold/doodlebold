@@ -400,10 +400,10 @@ TEST(SelectionEraser, DeselectsWhenEmpty) {
     EXPECT_EQ(doc.selection()->at(10, 60), kOne);
     EXPECT_EQ(doc.undoStack()->undoText(), QStringLiteral("Selection Eraser"));
 
-    Document small(kCanvas, Qt::white);
-    ASSERT_TRUE(small.setSelection(rect(QRect(50, 55, 30, 10))));
-    selectionStroke(small, SelectionBrush::Eraser, 20, 120, 60, 400);
-    EXPECT_FALSE(small.selection().has_value());
+    Document smallSelection(kCanvas, Qt::white);
+    ASSERT_TRUE(smallSelection.setSelection(rect(QRect(50, 55, 30, 10))));
+    selectionStroke(smallSelection, SelectionBrush::Eraser, 20, 120, 60, 400);
+    EXPECT_FALSE(smallSelection.selection().has_value());
 }
 
 TEST(SelectionPen, CancelKeepsSelection) {

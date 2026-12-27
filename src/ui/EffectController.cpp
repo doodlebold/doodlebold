@@ -51,6 +51,10 @@ void EffectController::runFilter(std::shared_ptr<const PluginFilter> filter, Doc
 void EffectController::runOnFrames(EffectKind kind, Document* doc, FramesApply apply) {
     if (!doc || isBusy())
         return;
+    if (doc->maskTarget()) {
+        refuseMask();
+        return;
+    }
     if (effectSpec(kind).sliders.empty()) {
         apply(EffectSettings::start(kind, doc->size()));
         return;
@@ -64,6 +68,10 @@ void EffectController::runOnFrames(EffectKind kind, Document* doc, FramesApply a
 void EffectController::runFilterOnFrames(std::shared_ptr<const PluginFilter> filter, Document* doc, FramesApply apply) {
     if (!doc || isBusy())
         return;
+    if (doc->maskTarget()) {
+        refuseMask();
+        return;
+    }
     if (filter->settings().empty()) {
         EffectSettings start = EffectSettings::start(filter);
         start.seed = QRandomGenerator::global()->generate();  // as runFilter gives it
@@ -76,6 +84,10 @@ void EffectController::runFilterOnFrames(std::shared_ptr<const PluginFilter> fil
         m_onFrames = {};
 }
 
+void EffectController::refuseMask() {
+    emit message(tr("Effects change a layer's own pixels: click its thumbnail rather than its mask."));
+}
+
 bool EffectController::begin(const EffectSettings& start, Document* doc) {
     if (!doc || isBusy())
         return false;
@@ -83,8 +95,8 @@ bool EffectController::begin(const EffectSettings& start, Document* doc) {
         emit refused(EditError::StrokeInProgress);
         return false;
     }
-    if (doc->maskTarget()) {
-        emit message(tr("Effects change a layer's own pixels: click its thumbnail rather than its mask."));
+    if (doc->maskTarget() && !worksOnMask(start)) {
+        refuseMask();
         return false;
     }
     auto begun = EffectSession::begin(*doc, start);

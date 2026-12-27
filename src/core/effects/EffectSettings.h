@@ -115,6 +115,10 @@ bool isIdentity(const EffectSettings& s);
 // no reach).
 bool isPointEffect(const EffectSettings& s);
 
+// Whether the effect may change a layer's mask: a mask is one grey, so those that move or mix greys may, and those that work on
+// colour (Hue/Saturation/Lightness, Color Balance, Desaturate, Chromatic Aberration) and the plugins' filters may not.
+bool worksOnMask(const EffectSettings& s);
+
 // The menu entry and dialog title: a built-in effect's, translated, or a plugin filter's own name.
 QString effectTitle(const EffectSettings& s);
 QString effectTitle(EffectKind kind);

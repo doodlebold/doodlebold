@@ -1,5 +1,6 @@
 #include "core/document/NewCanvas.h"
 #include "core/io/DocumentFormat.h"
+#include "core/raster/TiledImage.h"
 
 #include <gtest/gtest.h>
 
@@ -129,6 +130,21 @@ TEST(NewCanvas, PixelSizeStaysOpenable) {
     EXPECT_TRUE(m.limited());
     m.setHeight(800);
     EXPECT_FALSE(m.limited());
+}
+
+TEST(NewCanvas, FullLayerCountsEveryTile) {
+    TiledImage painted(QSize(300, 200));
+    painted.fill(Qt::red);
+    EXPECT_EQ(fullLayerBytes(painted.size()), std::int64_t(painted.tileCount() * sizeof(Tile)));
+    EXPECT_EQ(fullLayerBytes(QSize(Tile::kSize, Tile::kSize)), std::int64_t(sizeof(Tile)));
+    EXPECT_EQ(fullLayerBytes(QSize(Tile::kSize + 1, Tile::kSize)), std::int64_t(2 * sizeof(Tile))) << "a tile the edge cuts is whole";
+}
+
+TEST(NewCanvas, MemoryAmountsInMbOrGb) {
+    constexpr std::int64_t kGB = std::int64_t{1} << 30;
+    EXPECT_EQ(memoryAmount(fullLayerBytes(QSize(4000, 4000))), QStringLiteral("124 MB"));
+    EXPECT_EQ(memoryAmount(std::int64_t(5.2 * kGB)), QStringLiteral("5.2 GB"));
+    EXPECT_EQ(memoryAmount(4 * kGB), QStringLiteral("4 GB"));
 }
 
 TEST(NewCanvas, OverLimitResolutionSaysSo) {

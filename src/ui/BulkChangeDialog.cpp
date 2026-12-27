@@ -1,6 +1,7 @@
 #include "ui/BulkChangeDialog.h"
 
 #include "core/animation/AnimationOps.h"
+#include "core/animation/Composites.h"
 #include "core/io/FileLimits.h"
 #include "ui/Components.h"
 #include "ui/Theme.h"
@@ -97,7 +98,7 @@ QString counted(int n, const QString& one, const QString& many) {
 
 std::vector<BulkLayer> bulkLayersOf(const DocumentState& s, const std::vector<animation_ops::FrameCell>& frames) {
     std::vector<BulkLayer> out;
-    for (const animation_ops::FrameCell& c : frames)
+    for (const animation_ops::FrameCell& c : animation_ops::ordinaryFrames(s.animation, frames))
         for (const LayerNode* n : animation_ops::ownOutline(s, c.track, c.frame).nodes)
             collect(*n, c, {}, out);
     return out;

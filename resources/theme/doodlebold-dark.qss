@@ -103,6 +103,12 @@ QPushButton[role="destructive"]:disabled { background: @DangerFill~40; color: @T
 #timelinePanel QToolButton[popupMode="1"] { padding-right: @space5; }
 #timelinePanel QToolButton[role="primary"]::menu-button { border: none; border-left: @border solid @AccentHover; width: @compactSm;
     border-top-right-radius: @radiusMd; border-bottom-right-radius: @radiusMd; }
+#timelinePanel QToolButton#timelineComposites:checked { background: @Accent; color: @AccentText; }
+/* The Composites popup over it: its card, and its list on the card's own ground. */
+#compositesPopup { background: @Surface; border: @border solid @BorderStrong; border-radius: @radiusLg; }
+#compositeList { background: transparent; border: none; }
+/* Its icon already keeps the text off the left edge. */
+#compositeSearch { padding-left: 0; }
 /* A switch as a menu item (the timeline's ⋯ and Play menus), in place of the platform's tick. */
 QToolButton[role="menuSwitch"] { border: none; background: transparent; padding: @space1 @space3; border-radius: @radiusSm; }
 QToolButton[role="menuSwitch"]:hover { background: @Hover; }
@@ -203,6 +209,9 @@ QScrollArea#toolGridScroll > QWidget > QWidget { background: transparent; }
 QTreeView#layerTree { background: transparent; border: none; }
 /* The layer rows draw their own hover and chosen fills (LayerItemDelegate), so the list's item hover would show round them. */
 QTreeView#layerTree::item:hover { background: transparent; }
+/* Layers dragged from the Layers panel's list: the buttons that take them, and the one under the pointer. */
+QToolButton[drop="ready"]:enabled { border-color: @BorderStrong; }
+QToolButton[drop="over"]:enabled { background: @Accent; border-color: @Accent; }
 
 /* A recovery copy's picture (Recover Unsaved Work): its frame, empty for a copy without one; the picture is never themed. */
 QLabel#recoveryPicture { background: @AlternateBase; border: @border solid @Border; border-radius: @radiusXs; }
@@ -211,6 +220,7 @@ QToolButton[role="pressure"], QToolButton[role="fixedTool"] { padding: 0; }
 QToolButton[role="fold"], QToolButton[role="fold"]:checked { border: none; background: transparent; padding: 0; }
 QToolButton[role="fold"]:hover { background: @Hover; }
 QLabel[role="hint"] { color: @TextMuted; }
+QFrame[role="divider"] { background: @Border; }
 QWidget[role="insetBox"] { background: @Window; border-radius: @radiusMd; }
 QLabel[role="boxTitle"] { font-weight: 500; }
 QLabel[role="strong"] { font-weight: 600; }
@@ -231,11 +241,11 @@ QLineEdit[listening="true"] { border: @borderStrong solid @Accent; background: @
 /* The timelapse's preview: the picture on the inset ground. */
 QLabel#timelapsePreview { background: @AlternateBase; border-radius: @radiusMd; }
 
-QListWidget#optionsPages { background: @Surface; border: @border solid @Border; border-radius: @radiusLg; padding: @space2;
-    outline: 0; }
-QListWidget#optionsPages::item { padding: @space2 @space3; margin: @border 0; border-radius: @radiusSm; }
-QListWidget#optionsPages::item:hover { background: @Hover; }
-QListWidget#optionsPages::item:selected { background: @Selected; color: @SelectedText; }
+QListWidget#optionsPages, QListWidget#stylesList { background: @Surface; border: @border solid @Border; border-radius: @radiusLg;
+    padding: @space2; outline: 0; }
+QListWidget#optionsPages::item, QListWidget#stylesList::item { padding: @space2 @space3; margin: @border 0; border-radius: @radiusSm; }
+QListWidget#optionsPages::item:hover, QListWidget#stylesList::item:hover { background: @Hover; }
+QListWidget#optionsPages::item:selected, QListWidget#stylesList::item:selected { background: @Selected; color: @SelectedText; }
 QFrame#optionsSection { background: @Surface; border: @border solid @Border; border-radius: @radiusLg; }
 QScrollArea#optionsPageScroll, QScrollArea#optionsPageScroll > QWidget > QWidget { background: transparent; }
 QSplitter#optionsSplitter::handle { background: transparent; }

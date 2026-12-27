@@ -11,6 +11,7 @@ src/ui/CanvasView.h
 src/ui/FloatingLayerRenderer.cpp  # draws on the canvas
 src/ui/FloatingLayerRenderer.h
 src/ui/tools/CanvasCursor.cpp  # brush and tool cursors
+src/ui/tools/ShiftLine.cpp  # the brush ring and the Shift line, drawn on the canvas
 src/ui/tools/SelectionOverlay.cpp  # marching ants on the canvas
 src/ui/tools/SelectionOverlay.h
 src/ui/tools/QuickShapeTool.cpp  # the snapped shape's handles, drawn on the canvas

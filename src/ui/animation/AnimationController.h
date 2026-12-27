@@ -2,8 +2,11 @@
 
 #include "core/animation/AnimationOps.h"
 #include "core/animation/AnimationVideo.h"
+#include "core/animation/Composites.h"
+#include "core/document/EditError.h"
 #include "core/ffmpeg/Ffmpeg.h"
 #include "ui/animation/AnimationDialogs.h"
+#include "ui/animation/FrameStrip.h"
 #include "ui/animation/SoundPlayback.h"
 
 #include <QElapsedTimer>
@@ -24,6 +27,7 @@ class QWidget;
 
 namespace doodlebold {
 
+class CompositesPopup;
 class Document;
 class TimelinePanel;
 
@@ -54,7 +58,24 @@ public:
     void newFrame();
     void addFrames();  // Add Multiple …: as many empty frames as asked for after the current one, one undo step
     void duplicateFrames(bool selection = true);
+    void repeatFrames();  // Repeat …: the selected frames of every track, copied as many times as asked for, one undo step
     void deleteFrames(bool selection = true);
+    // Composites (CompositeCommands.cpp): one of the selected frames, and what the block's menu, the timeline's top bar
+    // and the Composites popup ask for.
+    void makeComposite();
+    void newComposite();
+    void openComposite(int id, int beat = 0);
+    void closeComposite();
+    void breakApart(int block);
+    void showComposites(bool shown);
+    CompositesPopup* compositesPopup();  // made the first time it is asked for
+    // The composite whose block refuses to be drawn on at the playhead, and the beat of it shown there; id 0 if none does.
+    struct ShownComposite {
+        int id = 0;
+        int beat = 0;
+        QString name;
+    };
+    ShownComposite shownComposite() const;
     void changeHold(int delta);
     void addTrack();
     void deleteTrack(int track);
@@ -125,11 +146,29 @@ protected:
     virtual QString askGifPath(const QString& suggested);
     virtual void showError(const QString& title, const QString& text);
     virtual std::optional<int> askFrameCount();
+    virtual std::optional<int> askRepeatTimes(int frames, int tracks);
+    virtual std::optional<int> askRepeatComposite(int beats, int now);
+    virtual bool confirmDeleteComposites(const animation_ops::CompositeDeletion& deletion);
+    virtual QColor askColour(const QColor& now, const QString& title);  // Custom …; an invalid one: cancelled
     virtual std::optional<TimelineView> askOnionSkin(const TimelineView& now);
 
 private:
-
-    template <typename T> void report(const T& result);
+    template <typename T> void report(const T& result) {
+        if (!result && result.error() != EditError::NoChange)
+            emit refused(describe(result.error()));
+    }
+    void connectComposites();
+    void repeatBlock(animation_ops::FrameCell cell);
+    void keepCopied(animation_ops::CopiedFrames copied);
+    void colourComposites(const std::vector<int>& ids, int which);
+    void colourTrack(int track, int which);
+    void copyComposites(const std::vector<int>& ids);
+    void pasteComposites();
+    void duplicateComposites(const std::vector<int>& ids);
+    void deleteComposites(const std::vector<int>& ids);
+    QStringList keptBecause(const animation_ops::CompositeDeletion& deletion) const;
+    std::optional<FrameStrip::CompositeDrop> compositeDropAt(const QPoint& globalPos) const;
+    void dropComposites(const std::vector<int>& ids, const QPoint& globalPos);
     std::optional<GifInfo> readGif(const QString& file, const QString& title);
     bool newFromGif(const QString& file);
     // A GIF's pictures as the frames of a track of their own, as Add Video makes a video's (Doodlebold's GIF reader, no FFmpeg).
@@ -145,7 +184,10 @@ private:
     ToolsSource m_tools;
     QPointer<QWidget> m_parent;
     QPointer<Document> m_doc;
+    // What was copied last, frames or composites; the other is empty.
     animation_ops::CopiedFrames m_copiedFrames;
+    animation_ops::CopiedComposites m_copiedComposites;
+    QPointer<CompositesPopup> m_popup;
 
     QTimer m_playTimer;
     QElapsedTimer m_playClock;

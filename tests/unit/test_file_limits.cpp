@@ -277,7 +277,7 @@ TEST(FileLimits, PluginLayersGetNames) {
 TEST(FileLimits, PluginPixelsAreBudgeted) {
     const PluginFormat plugin = pluginReadingWith(oneLayer);
     EXPECT_TRUE(readBack(plugin, "anything").ok()) << "within the machine's budget";
-    const BudgetOf small(kLessThanATile);
+    const BudgetOf smallBudget(kLessThanATile);
     const auto r = readBack(plugin, "anything");
     ASSERT_FALSE(r.ok());
     EXPECT_EQ(r.error().kind, FileError::Kind::TooLarge);
@@ -288,7 +288,7 @@ TEST(FileLimits, PluginPixelsAreBudgeted) {
 TEST(FileLimits, PluginTextIsBudgeted) {
     const PluginFormat plugin = pluginReadingWith(longText);
     EXPECT_TRUE(readBack(plugin, "anything").ok()) << "within the machine's budget";
-    const BudgetOf small(kLessThanATile);
+    const BudgetOf smallBudget(kLessThanATile);
     const auto r = readBack(plugin, "anything");
     ASSERT_FALSE(r.ok());
     EXPECT_EQ(r.error().kind, FileError::Kind::TooLarge);
@@ -297,7 +297,7 @@ TEST(FileLimits, PluginTextIsBudgeted) {
 TEST(FileLimits, DoodlePixelsAreBudgeted) {
     const QByteArray file = written(DoodleFormat(), painted());
     EXPECT_TRUE(readBack(DoodleFormat(), file).ok());
-    const BudgetOf small(kLessThanATile);
+    const BudgetOf smallBudget(kLessThanATile);
     const auto r = readBack(DoodleFormat(), file);
     ASSERT_FALSE(r.ok());
     EXPECT_EQ(r.error().kind, FileError::Kind::TooLarge);
@@ -306,7 +306,7 @@ TEST(FileLimits, DoodlePixelsAreBudgeted) {
 TEST(FileLimits, PsdPixelsAreBudgeted) {
     const QByteArray file = written(PsdFormat(), painted());
     EXPECT_TRUE(readBack(PsdFormat(), file).ok());
-    const BudgetOf small(kLessThanATile);
+    const BudgetOf smallBudget(kLessThanATile);
     const auto r = readBack(PsdFormat(), file);
     ASSERT_FALSE(r.ok());
     EXPECT_EQ(r.error().kind, FileError::Kind::TooLarge);

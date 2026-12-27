@@ -955,7 +955,7 @@ TEST_F(OptionsTest, PerformanceReachesCanvas) {
 
     const AppOptions reread;
     EXPECT_FALSE(reread.values().frostedMenus);
-    // Where the graphics chose Fast already, it is left to them (ZoomedOutLeftToGraphics).
+    // Where the graphics chose Fast already, it is left to them (ZoomedOutLeftToGraphicsOnGl).
     EXPECT_EQ(reread.values().zoomedOut, graphicsChoseFast ? AppOptions::ZoomedOut::ByGraphics : AppOptions::ZoomedOut::Fast);
     EXPECT_EQ(reread.values().undoSteps, 30);
     EXPECT_FALSE(reread.values().brushOutline);
@@ -967,7 +967,7 @@ TEST_F(OptionsTest, PerformanceReachesCanvas) {
 
 // The decision: with software graphics only, a large canvas starts Fast zoomed out and a smaller one Smooth; a
 // graphics card always starts Smooth; a pick of the user's stays.
-TEST_F(OptionsTest, ZoomedOutLeftToGraphics) {
+TEST_F(OptionsTest, ZoomedOutLeftToGraphicsOnGl) {
     for (const char* renderer : {"llvmpipe (LLVM 22.1.8, 256 bits)", "softpipe", "zink Vulkan 1.3(llvmpipe (LLVM 17.0.6, 256 bits))",
                                  "Google SwiftShader", "Apple Software Renderer", "Microsoft Basic Render Driver", "GDI Generic"})
         EXPECT_TRUE(CanvasView::isSoftwareRenderer(QString::fromLatin1(renderer))) << renderer;

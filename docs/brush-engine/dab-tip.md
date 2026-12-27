@@ -530,6 +530,33 @@ its usual count where that is more: 10 stamps at the Brush's and Water Color's 5
 cores 0.25 keeps a behind stroke closer to one that kept up and shows the paint in shorter steps, for about 0.1 s more to finish
 at 3000 px on the 5th Shape (the others not timed); 1.0 drags the colour further.
 
+### `kLeastCountedShare`
+
+**What it does.** With a texture a mixing stroke's passes are counted ([stroke-passes.md](stroke-passes.md)), a circle for each stamp. Stamps
+closer than this share of their width, 0.05, are counted as one circle for all of them.
+
+**Why.** Stamps can be far closer than that, and each circle writes to every row it crosses. A pass is then made of 20 circles, so along a
+line a pixel's count is at most 0.05 out.
+
+### `kPassRounding`, `sparePasses`
+
+**What they do.** A straight line's count at a pixel can come to one circle more than its width holds. `sparePasses` takes that circle off,
+with 0.001 of a pass for the rounding of each stamp to a 65536th, so a line that crosses a pixel once never counts as more than one pass and
+is laid as it was.
+
+### `kFallRate`
+
+**What it does.** Pressure per px travelled: while the pen eases off, the most a pixel's paint counts as holding (`mixMemory`) comes
+down toward `fallMemory`, by the share of this rate the pressure falls at, and all the way from this rate up. Only the Brush sets a
+`fallMemory` (`kBrushFallMemory` in `RebuiltStroke.cpp`).
+
+**How it was chosen.** Fitted to the reference's ramp over a field; how closely isn't recorded.
+
+### `kNearlySolid`
+
+**What it does.** The most a stamp's opacity, or the alpha of the paint it carries, counts as when its coat is worked out (`coatOf`), so its
+density, -ln(1 - opacity), stays a number: 13.8, over a full coat's 8 either way.
+
 ## Blot maps
 
 ### `kBrushBlotBodyFrom`, `kBrushBlotBodyTo`
@@ -614,6 +641,22 @@ kWaterSoftBlotBySamples n).
 The 1st Shape keeps the dab whole: with it the pack's C at Shape 1 went 12.7 -> 24.7 levels (no line case reaches that Shape).
 
 ## The Brush's grid and edges
+
+**Where it's used.** The Brush and Water Color lay on the grid only in the transparent colour or with Preserve Opacity, and with no
+brush shape or bristle map; in a colour of their own they're laid in groups, and with a shape or map per pixel. The Marker lays by
+events or per pixel, on no grid. Checked on 2026-12-24 by counting, over 549 strokes and every brush-pixel case. The tests that
+compare the grid with the per-pixel model (`DabPainterGrid`) paint in those two ways and check with `DabPainter::waysLaid` that the
+grid was used.
+
+**At the canvas's edge.** A pixel is read between the grid points around it. On most canvas sizes the last pixels before the right and
+bottom edge lie between a point on the canvas and one just past it, so a dab cut at the edge lays that one too (`stripsPastEdge`,
+`DabTipGrids.inc`). Under such a point the melt reads the edge's pixel again. A tile wholly past the edge gets a record of the stroke
+for its points, never a tile of the layer.
+
+Without those points the last pixels (1, 3 or 7, by the points' spacing) got too little: on 2026-12-24, up to 72 levels less than
+12 px further in at full pressure and the 5th Shape. A wide Water Color's melt carried that inwards too, up to 10 levels past those
+pixels in the 1500 px brush-pixel cases. With them, and full pressure, tips of 700, 1500 and 3500 px stay within 1.3 levels of the
+per-pixel model in the last 16 px (`CanvasEdgeStaysClose`, `WideEdgeStrokeStaysOnIt`). They cost no time that could be measured.
 
 ### `kGridTwoFrom`, `kGridFourFrom`, `kGridEightFrom`, `kGridTwo`, `kGridFour`, `kGridEight`
 

@@ -16,11 +16,13 @@
 #include "ui/Theme.h"
 #include "ui/tools/SelectionPenTool.h"
 #include "ui/tools/SelectionTools.h"
+#include "ui/tools/ShiftLine.h"
 #include "ui/tools/TextTool.h"
 #include "ui/tools/TransformTools.h"
 
 #include <QElapsedTimer>
 #include <QApplication>
+#include <QEasingCurve>
 #include <QLineEdit>
 #include <QMdiArea>
 #include <QMdiSubWindow>
@@ -214,12 +216,15 @@ CanvasView::CanvasView(Document* doc, TabletStats* stats, QWidget* parent)
     m_shapeHold.setSingleShot(true);
     m_shapeHold.setInterval(kShapeHoldMs);
     connect(&m_shapeHold, &QTimer::timeout, this, &CanvasView::snapHeldStroke);
-    m_shapeRepaint.setSingleShot(true);
-    m_shapeRepaint.setInterval(16);
-    connect(&m_shapeRepaint, &QTimer::timeout, this, &CanvasView::repaintShape);
+    m_shapeFrame.setSingleShot(true);
+    m_shapeFrame.setInterval(16);
+    connect(&m_shapeFrame, &QTimer::timeout, this, &CanvasView::showShapeFrame);
     m_shapeSettle.setSingleShot(true);
     m_shapeSettle.setInterval(150);
-    connect(&m_shapeSettle, &QTimer::timeout, this, &CanvasView::repaintShape);
+    connect(&m_shapeSettle, &QTimer::timeout, this, [this] {
+        if (!isShapeGliding())  // it's painted as it arrives
+            repaintShape();
+    });
     m_transformTool = std::make_unique<TransformTool>(asHost());
     m_dirty = QRegion(doc->rect());
     m_viewCatchUp.setSingleShot(true);
@@ -240,6 +245,7 @@ void CanvasView::connectDocument(Document* doc) {
         m_timingHeartbeat.start();
     }
     connect(doc, &Document::canvasResized, this, &CanvasView::onCanvasResized);
+    connect(doc, &Document::canvasTurned, this, [this] { m_lastPoint.reset(); });
     connect(doc, &Document::selectionChanged, this, [this] {
         m_overlay.invalidate();
         m_tint.invalidate();
@@ -299,6 +305,7 @@ void CanvasView::onCanvasResized() {
     if (m_session && !m_committing)
         cancelTransform();
     m_stroke.cloneStamp().reset();  // the source point belonged to the old canvas
+    m_lastPoint.reset();
     if (m_glReady || m_program) {
         releaseGL();
         if (context()) {
@@ -502,8 +509,6 @@ void CanvasView::initializeGL() {
                                });
 }
 
-void CanvasView::resizeGL(int, int) {}
-
 std::vector<CanvasView::TexturePart> CanvasView::textureLayout(const QSize& canvas, int largest) {
     std::vector<TexturePart> parts;
     const QRect whole(QPoint(0, 0), canvas);
@@ -589,21 +594,47 @@ int CanvasView::reducedLevel() const {
     const double zoom = m_doc->view().zoom;
     if (zoom <= 0.0 || zoom > kReducedFromZoom)
         return 0;
-    const int level = std::min(kMostReducedLevel, static_cast<int>(std::floor(std::log2(1.0 / zoom))));
+    const int most = m_doc->showsStyles() ? styles::kMostReducedLevel : kMostReducedLevel;
+    const int level = std::min(most, static_cast<int>(std::floor(std::log2(1.0 / zoom))));
     return reducedFits(level) ? level : 0;
 }
 
+bool CanvasView::drawsMipmaps() const {
+    constexpr double kHalfSizeTooFineFrom = 0.25;  // from this zoom out, 2 or more of the half-size picture's pixels to a screen pixel
+    return !m_fastZoomedOut || (m_doc->showsStyles() && reducedLevel() > 0 && m_doc->view().zoom <= kHalfSizeTooFineFrom);
+}
+
 bool CanvasView::canFloat(const TransformSession& session) const {
-    const QRect box = session.sourceBounds();
+    const QRect box = session.styledBounds();
     return m_floating.isReady() && box.width() <= m_largestTexture && box.height() <= m_largestTexture;
 }
 
 bool CanvasView::reducedFits(int level) const {
-    if (!s_reducedView || m_session || m_doc->hasUnderlay())
+    if (!s_reducedView || m_session || m_doc->hasUnderlay() || (level > styles::kMostReducedLevel && m_doc->showsStyles()))
         return false;
     const int block = 1 << level;
     return (m_doc->size().width() + block - 1) / block <= m_largestTexture &&
            (m_doc->size().height() + block - 1) / block <= m_largestTexture;
+}
+
+QRect CanvasView::frameArea(int level) const {
+    if (!m_inViewFirst)
+        return {};
+    // Two of the picture's own pixels more on each side, which smoothing at the view's edge reads.
+    const int margin = 2 << level;
+    const QRect seen = visibleDocumentArea().boundingRect().toAlignedRect().adjusted(-margin, -margin, margin, margin) & m_doc->rect();
+    if (seen.isEmpty())
+        return QRect(0, 0, 1, 1);  // the canvas is moved out of view: a tile, as no area at all would be the whole of it
+    const auto down = [](int v) { return v / Tile::kSize * Tile::kSize; };
+    return QRect(QPoint(down(seen.left()), down(seen.top())),
+                 QPoint(down(seen.right()) + Tile::kSize - 1, down(seen.bottom()) + Tile::kSize - 1));  // composited in whole tiles
+}
+
+bool CanvasView::behindAt(int level) const {
+    if (level == 0)
+        return !m_dirty.isEmpty();
+    const auto reduced = m_reducedTextures.find(level);
+    return reduced != m_reducedTextures.end() && !reduced->second.dirty.isEmpty();
 }
 
 std::optional<int> CanvasView::levelBehind() const {
@@ -619,8 +650,9 @@ std::optional<int> CanvasView::levelBehind() const {
             parts = reduced == m_reducedTextures.end() ? nullptr : &reduced->second.parts;
             dirty = !parts || !reduced->second.dirty.isEmpty();
         }
-        // The shown level's changes go up with every frame; only its mipmaps can be behind, where the frames don't need them.
-        dirty = dirty && level != shown;
+        // The shown level's changes go up with every frame, but for those out of view with showInViewFirst; otherwise only its mipmaps
+        // can be behind, where the frames don't need them.
+        dirty = dirty && (level != shown || m_inViewFirst);
         const bool behind = parts && std::ranges::any_of(*parts, [](const TexturePart& part) { return !part.mipmapsBehind.isEmpty(); });
         if ((dirty || behind) && (!nearest || std::abs(level - shown) < std::abs(*nearest - shown)))
             nearest = level;
@@ -660,6 +692,7 @@ void CanvasView::catchUpView() {
         updateReducedMipmaps(*level, band);
     }
     doneCurrent();
+    m_inViewFirst = m_inViewFirst && behindAt(reducedLevel());
     timing_log::note("catch-up", timed.nsecsElapsed() / 1000);
     if (levelBehind())
         m_viewCatchUp.start(kCatchUpNextMs);
@@ -770,7 +803,7 @@ void CanvasView::drawPicture(std::vector<TexturePart>& parts, const QMatrix4x4& 
     const ViewState& v = m_doc->view();
     const bool minify = v.zoom < 1.0;
     // Fast: zoomed out, each screen pixel takes the canvas's nearest four, with no mipmaps to build after every change.
-    if (m_fastZoomedOut)
+    if (!drawsMipmaps())
         mipmaps = Mipmaps::None;
     const bool cut = parts.size() > 1;
     GLint viewport[4] = {};
@@ -900,15 +933,17 @@ void CanvasView::paintGL() {
     const bool dragPreview = floating && m_session->gpuPreviewActive();
     const int reduced = dragPreview ? 0 : reducedLevel();
     if (reduced > 0)
-        uploadReduced(reduced);  // the full texture's changes wait until it's shown again
+        uploadReduced(reduced, frameArea(reduced));  // the full texture's changes wait until it's shown again
     else if (!dragPreview)
-        uploadDirty();  // while dragging the display texture is not shown; its changes wait
-    if (m_doc->view().zoom < 1.0 && !m_fastZoomedOut && !dragPreview) {
+        uploadDirty(frameArea(0));  // while dragging the display texture is not shown; its changes wait
+    if (m_doc->view().zoom < 1.0 && drawsMipmaps() && !dragPreview) {
         if (reduced > 0)
-            updateReducedMipmaps(reduced, QRect());
+            updateReducedMipmaps(reduced, frameArea(reduced));
         else
-            updateDisplayMipmaps(QRect());
+            updateDisplayMipmaps(frameArea(0));
     }
+    if (!dragPreview)
+        m_inViewFirst = m_inViewFirst && behindAt(reduced);
 
     QMatrix4x4 proj;
     proj.ortho(0, float(width()), float(height()), 0, -1, 1);
@@ -934,22 +969,15 @@ void CanvasView::paintGL() {
 
     if (!tint)
         paintSelectionOutline(painter);
-    if (m_shapePreviewing && m_shapeTool)
-        paintShapePreview(painter);
     if (CanvasTool* tool = activeTool())
         tool->paintOverlay(painter, docToWidget());
     if (m_drawnGlyph != CanvasGlyph::None && pointerOver())
         paintCanvasCursor(painter, m_drawnGlyph, m_hoverWidgetPos);
 
-    if (pointerOver() && m_brushOutline && showsBrushOutline() && !m_spaceHeld && !holdsPick(m_modifiers) && !holdsMove(m_modifiers)) {
-        const double dia = m_tools->settings().clamped().sizePx() * v.zoom;
-        painter.setRenderHint(QPainter::Antialiasing);
-        const double r = std::max(1.5, dia / 2.0);
-        painter.setPen(QPen(QColor(0, 0, 0, 160), 1.0));
-        painter.drawEllipse(m_hoverWidgetPos, r + 0.5, r + 0.5);
-        painter.setPen(QPen(QColor(255, 255, 255, 200), 1.0));
-        painter.drawEllipse(m_hoverWidgetPos, r - 0.5, r - 0.5);
-    }
+    if (const std::optional<QLineF> line = shiftLine())
+        paintShiftLinePreview(painter, *line, brushRingRadius(m_tools->settings(), v.zoom));
+    if (pointerOver() && m_brushOutline && showsBrushOutline() && !m_spaceHeld && !holdsPick(m_modifiers) && !holdsMove(m_modifiers))
+        paintBrushRing(painter, m_hoverWidgetPos, brushRingRadius(m_tools->settings(), v.zoom));
     if (isCloneToolActive())
         paintCloneCrosshair(painter);
     if (m_strokeTiming && !m_timing.isEmpty())
@@ -983,7 +1011,7 @@ void CanvasView::beginStroke(const InputSample& s) {
     }
     m_doc->showCurrentTrack();  // a stroke on a track ended at the playhead paints its last frame, shown
     if (const auto started = m_stroke.begin(s, m_tools->paintColor(), m_tools->settings(), m_tools->stabilizerLevel()); !started) {
-        emit paintRefused(describe(started.error()));
+        emit paintRefused(started.error());
         return;
     }
     m_mode = Mode::Painting;
@@ -1120,7 +1148,8 @@ bool CanvasView::snapHeldStroke() {
     m_shapeTool = std::make_unique<QuickShapeTool>(asHost(), *shape, [this] { shapeChanged(); });
     m_shapeTool->edit().beginHold(samples.back().pos);
     m_shapeMoved = false;
-    repaintShape();
+    m_shapeRepaintCost = std::numeric_limits<qint64>::max();  // not known before the brush has painted it once
+    startGlide(m_stroke.paintedPath());
     updateCursor();
     return true;
 }
@@ -1152,51 +1181,100 @@ void CanvasView::setHeldKeys(const HeldKeys& keys, bool picks, bool moves) {
     updateCursor();
 }
 
-// A big shape can take a large part of a second to go through the brush: while it changes it is a plain line in the brush's
-// width and colour, and the brush paints it when it rests.
+// A big shape can take a large part of a second to go through the brush: while it changes, the stroke's own look moves with its points,
+// and the brush paints it when it rests.
 void CanvasView::shapeChanged() {
-    if (m_shapeRepaintCost <= m_shapeLiveRepaintLimit) {
-        if (!m_shapeRepaint.isActive())
-            m_shapeRepaint.start();
+    if (!m_shapeFrame.isActive())
+        m_shapeFrame.start();
+    m_shapeSettle.start();
+}
+
+std::vector<InputSample> CanvasView::shapePath() const {
+    const std::vector<InputSample> path = shapeSamples(m_shapeTool->edit().shape(), m_stroke.samples());
+    if (!isShapeGliding())
+        return path;
+    const double done = std::min(double(glideElapsed()) / Theme::kMotionBase, 1.0);
+    return glideSamples(m_glideFrom, path, QEasingCurve(QEasingCurve::OutCubic).valueForProgress(done));
+}
+
+void CanvasView::showShapeFrame() {
+    if (!m_shapeTool)
+        return;
+    const bool arrived = isShapeGliding() && glideElapsed() >= Theme::kMotionBase;
+    if (arrived)
+        endGlide();
+    if (!isShapeGliding() && ((arrived && !m_shapeSettle.isActive()) || m_shapeRepaintCost <= m_shapeLiveRepaintLimit)) {
+        repaintShape();
         return;
     }
-    if (!m_shapePreviewing) {
-        m_stroke.clearPainted();
-        m_shapePreviewing = true;
-    }
-    m_shapeRepaint.stop();
-    m_shapeSettle.start();
+    m_stroke.showAlong(shapePath(), reducedLevel());
+    if (isShapeGliding())
+        m_shapeFrame.start();
     update();
 }
 
-void CanvasView::paintShapePreview(QPainter& painter) {
-    QPolygonF line;
-    for (const QPointF& point : shapeOutline(m_shapeTool->edit().shape()))
-        line << docToWidget().map(point);
-    const BrushSettings& settings = m_tools->settings();
-    QColor colour = m_tools->paintColor();
-    if (settings.tool == ToolType::Eraser || colour.alpha() == 0)
-        colour = Theme::color(Theme::Token::Accent);  // what would be erased shows only once the brush has been through
-    colour.setAlphaF(static_cast<float>(std::clamp(settings.density / 100.0, 0.2, 1.0)));
-    painter.save();
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.setPen(QPen(colour, std::max(1.0, settings.clamped().sizePx() * zoom()), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    painter.setBrush(Qt::NoBrush);
-    painter.drawPolyline(line);
-    painter.restore();
+// What the pill changes glides from the shape as it shows now.
+void CanvasView::changeShape(const std::function<void(QuickShapeEdit&)>& change) {
+    if (!m_shapeTool)
+        return;
+    QuickShapeEdit& edit = m_shapeTool->edit();
+    std::vector<InputSample> from = shapePath();
+    const auto kind = edit.shape().kind;
+    const int corners = edit.cornerCount();
+    change(edit);
+    if (edit.shape().kind != kind || edit.cornerCount() != corners)
+        startGlide(std::move(from));
+    syncShapePill();
+}
+
+void CanvasView::startGlide(std::vector<InputSample> from) {
+    m_shapeSettle.stop();
+    m_glideFrom = std::move(from);
+    m_shapeTool->setGliding(isShapeGliding());
+    // The first frame shows the start of the way, however long it takes: it also takes the stroke's look off the canvas.
+    m_glideHeldAt = 0;
+    showShapeFrame();
+    m_glideHeldAt.reset();
+    m_glideClock.start();
+}
+
+qint64 CanvasView::glideElapsed() const {
+    return m_glideHeldAt ? *m_glideHeldAt : m_glideClock.elapsed();
+}
+
+void CanvasView::endGlide() {
+    m_glideFrom.clear();
+    if (m_shapeTool)
+        m_shapeTool->setGliding(false);
+}
+
+// Input doesn't wait for a glide: it acts on the shape where it ends.
+void CanvasView::landGlide() {
+    if (!isShapeGliding())
+        return;
+    endGlide();
+    m_shapeSettle.start();
+    showShapeFrame();
 }
 
 void CanvasView::repaintShape() {
-    m_shapeRepaint.stop();
+    m_shapeFrame.stop();
     m_shapeSettle.stop();
-    m_shapePreviewing = false;
-    if (m_shapeTool) {
+    endGlide();
+    if (!m_shapeTool)
+        return;
+    // Painted already, it would take as long again for nothing, and a scattered brush would throw its stamps anew.
+    if (const std::vector<InputSample> path = shapePath(); !m_stroke.isRepaintedAlong(path)) {
         QElapsedTimer took;
         took.start();
-        m_stroke.repaintAlong(shapeSamples(m_shapeTool->edit().shape(), m_stroke.samples()));
+        m_stroke.repaintAlong(path);
         m_shapeRepaintCost = took.elapsed();
     }
     update();
+}
+
+bool CanvasView::shapePillShown() const {
+    return m_shapePill && !m_shapePill->isHidden();
 }
 
 void CanvasView::syncShapePill() {
@@ -1205,27 +1283,20 @@ void CanvasView::syncShapePill() {
     const QuickShapeEdit& edit = m_shapeTool->edit();
     if (!m_shapePill) {
         m_shapePill = new QuickShapePill(this);
-        connect(m_shapePill, &QuickShapePill::kindChosen, this, [this](QuickShapeKind kind) {
-            if (!m_shapeTool)
-                return;
-            m_shapeTool->edit().setKind(kind);
-            repaintShape();
-            syncShapePill();
-        });
-        connect(m_shapePill, &QuickShapePill::cornersChosen, this, [this](int corners) {
-            if (!m_shapeTool)
-                return;
-            m_shapeTool->edit().setCornerCount(corners);
-            repaintShape();
-            syncShapePill();
-        });
+        connect(m_shapePill, &QuickShapePill::kindChosen, this,
+                [this](QuickShapeKind kind) { changeShape([kind](QuickShapeEdit& shape) { shape.setKind(kind); }); });
+        connect(m_shapePill, &QuickShapePill::cornersChosen, this,
+                [this](int corners) { changeShape([corners](QuickShapeEdit& shape) { shape.setCornerCount(corners); }); });
         connect(m_shapePill, &QuickShapePill::accepted, this, &CanvasView::acceptShape);
         connect(m_shapePill, &QuickShapePill::cancelled, this, &CanvasView::cancelShape);
     }
     m_shapePill->setShape(edit.shape().kind, edit.cornerCount());
     placeShapePill();
+    const bool shown = shapePillShown();
     m_shapePill->show();
     m_shapePill->raise();
+    if (!shown)
+        emit shapePillShownChanged();
 }
 
 void CanvasView::placeShapePill() {
@@ -1248,6 +1319,7 @@ void CanvasView::acceptShape() {
     if (!m_shapeTool)
         return;
     repaintShape();
+    m_lastPoint = shapeOutline(m_shapeTool->edit().shape()).back();
     m_stroke.finish();
     endShape();
 }
@@ -1255,28 +1327,33 @@ void CanvasView::acceptShape() {
 void CanvasView::cancelShape() {
     if (!m_shapeTool)
         return;
-    m_shapeRepaint.stop();
+    m_shapeFrame.stop();
     m_shapeSettle.stop();
-    m_shapePreviewing = false;
+    endGlide();
+    m_lastPoint = m_stroke.samples().back().pos;
     m_stroke.finishAsDrawn();
     endShape();
 }
 
 void CanvasView::endShape() {
     m_shapeTool.reset();
+    const bool shown = shapePillShown();
     if (m_shapePill)
         m_shapePill->hide();
     m_mode = Mode::Idle;
     notePaintedColour(true);
     updateCursor();
     update();
+    if (shown)
+        emit shapePillShownChanged();
 }
 
 void CanvasView::endStroke() {
     timing_log::lifted();
     m_shapeHold.stop();
     if (m_shapeTool) {
-        repaintShape();
+        if (!isShapeGliding())
+            repaintShape();
         m_shapeTool->setAdjusting(true);
         syncShapePill();
         m_mode = Mode::Idle;
@@ -1296,6 +1373,9 @@ void CanvasView::endStroke() {
 
 // The pen's up. Unless the stroke's still painting, it's over now.
 void CanvasView::startFinishing(const BrushSettings& settings) {
+    // The pen's last event, which the paint goes on to however far the stabilizer trails behind it (StrokeSmoother::finish).
+    if (m_stroke.isActive())
+        m_lastPoint = m_stroke.samples().back().pos;
     m_finishingSettings = settings;
     m_finishingFor.start();
     m_stroke.finishInBackground();
@@ -1303,6 +1383,48 @@ void CanvasView::startFinishing(const BrushSettings& settings) {
         s_viewsFinishing.push_back(this);
     else
         completeStroke();
+}
+
+// Where the last stroke ends, one still waiting to be painted (m_heldStrokes) included.
+std::optional<QPointF> CanvasView::lastPoint() const {
+    for (auto held = m_heldStrokes.rbegin(); held != m_heldStrokes.rend(); ++held)
+        if (held->lifted)
+            return held->samples.back().pos;
+    return m_lastPoint;
+}
+
+// Shift and nothing else, with a tool that paints strokes. Shift belongs to the tools of their own (activeTool), to an open shape
+// or transform, and to whatever the held keys give it.
+bool CanvasView::holdsShiftLine(Qt::KeyboardModifiers mods) const {
+    constexpr Qt::KeyboardModifiers kKeys = Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier;
+    if ((mods & kKeys) != Qt::ShiftModifier)
+        return false;
+    const bool shiftPicksOrMoves = (m_altPicks && m_held.pick == Qt::ShiftModifier) || (m_ctrlMoves && m_held.move == Qt::ShiftModifier);
+    return m_mode == Mode::Idle && !m_spaceHeld && !shiftPicksOrMoves && !m_tools->fixedTool() && !activeTool() && isCurrentView() &&
+           lastPoint().has_value();
+}
+
+std::optional<QLineF> CanvasView::shiftLine() const {
+    if (!holdsShiftLine(m_modifiers | m_keysDown) || !pointerOver())
+        return std::nullopt;
+    return QLineF(docToWidget().map(*lastPoint()), m_hoverWidgetPos);
+}
+
+// The whole stroke is there at the press, so the moves and the lift that follow it change nothing. Its samples are a mouse's: no
+// pressure to follow, nor to rise and fall at the ends.
+void CanvasView::paintShiftLine(const QPointF& to) {
+    if (m_strokeTiming)
+        m_timing.startStroke();
+    HeldStroke line{m_tools->paintColor(), m_tools->settings(), 0, shiftLineSamples(*lastPoint(), to), true};
+    if (m_stroke.isFinishing() || !m_heldStrokes.empty()) {
+        m_heldStrokes.push_back(std::move(line));
+    } else {
+        m_doc->showCurrentTrack();
+        if (!startWhole(line))
+            return;
+    }
+    notePaintedColour(true);
+    update();
 }
 
 void CanvasView::noteStrokeFrameCost() {
@@ -1336,18 +1458,25 @@ void CanvasView::startNextHeldStroke() {
         return;
     const HeldStroke held = std::move(m_heldStrokes.front());
     m_heldStrokes.pop_front();
-    if (const auto started = m_stroke.begin(held.samples.front(), held.color, held.settings, held.stabilizerLevel); !started) {
-        emit paintRefused(describe(started.error()));
+    if (!startWhole(held)) {
         if (!held.lifted)
             m_mode = Mode::Idle;
         startNextHeldStroke();
-        return;
     }
-    for (std::size_t i = 1; i < held.samples.size(); ++i)
-        m_stroke.add(held.samples[i]);
+}
+
+// Paints what `stroke` has, and finishes it if it's all there. False if the document refused it.
+bool CanvasView::startWhole(const HeldStroke& stroke) {
+    if (const auto started = m_stroke.begin(stroke.samples.front(), stroke.color, stroke.settings, stroke.stabilizerLevel); !started) {
+        emit paintRefused(started.error());
+        return false;
+    }
+    for (std::size_t i = 1; i < stroke.samples.size(); ++i)
+        m_stroke.add(stroke.samples[i]);
     askForFrameIfUnshown();
-    if (held.lifted)
-        startFinishing(held.settings);
+    if (stroke.lifted)
+        startFinishing(stroke.settings);
+    return true;
 }
 
 void CanvasView::settleStroke() {
@@ -1529,6 +1658,10 @@ void CanvasView::tabletEvent(QTabletEvent* e) {
             makeCurrentView();  // the rest of this pen-down only moves the pointer
             break;
         }
+        if (e->button() == Qt::LeftButton && holdsShiftLine(m_modifiers | m_keysDown)) {
+            paintShiftLine(s.pos);
+            break;
+        }
         if (m_mode == Mode::Idle && !beginGesture(e->button(), m_modifiers, e->position(), s) && e->button() == Qt::LeftButton &&
             !beginTool(s, m_modifiers, e->position())) {
             beginStroke(s);
@@ -1573,14 +1706,17 @@ void CanvasView::mousePressEvent(QMouseEvent* e) {
     const InputSample s = TabletInput::fromMouse(*e, widgetToDoc());
     m_stats->record(s, TabletInput::describe(e->pointingDevice()));
     input_log::write("press", s);
-    if (!beginGesture(e->button(), e->modifiers(), e->position(), s) && e->button() == Qt::LeftButton &&
-        !beginTool(s, e->modifiers(), e->position()))
+    if (e->button() == Qt::LeftButton && holdsShiftLine(e->modifiers()))
+        paintShiftLine(s.pos);
+    else if (!beginGesture(e->button(), e->modifiers(), e->position(), s) && e->button() == Qt::LeftButton &&
+             !beginTool(s, e->modifiers(), e->position()))
         beginStroke(s);
 }
 
 void CanvasView::mouseMoveEvent(QMouseEvent* e) {
     m_modifiers = e->modifiers();
     m_heldKeys = e->modifiers() & heldModifiers();
+    m_keysDown = e->modifiers();
     if (isRealMouse(e))
         setPenActive(false);
     takeKeyboardFocus();
@@ -1696,6 +1832,7 @@ void CanvasView::trackModifiers(Qt::KeyboardModifiers mods, int key, bool presse
         mods.setFlag(own, pressed);
     m_modifiers = mods;
     m_heldKeys = mods & heldModifiers();
+    m_keysDown = mods;
 }
 
 // The modifiers a pen event may not know are held: those the held keys use (Ctrl and Alt at the start).
@@ -1725,6 +1862,7 @@ void CanvasView::keyPressEvent(QKeyEvent* e) {
             cancelShape();
             return;
         }
+        landGlide();
     }
     if (CanvasTool* tool = activeTool(); tool && tool->keyPress(e)) {
         update();
@@ -1815,6 +1953,7 @@ void CanvasView::focusOutEvent(QFocusEvent* e) {
     // The Space release would go to the new focus widget: forget the held key so the next press starts clean.
     m_modifiers = Qt::NoModifier;
     m_heldKeys = Qt::NoModifier;
+    m_keysDown = Qt::NoModifier;
     for (const int key : {int(Qt::Key_Control), int(Qt::Key_Alt), int(Qt::Key_Shift), m_held.pan})
         endHeldGesture(key);
     m_spaceHeld = false;
@@ -2057,6 +2196,7 @@ ToolPointer CanvasView::pointer(const InputSample& s, const QPointF& widgetPos, 
 bool CanvasView::beginTool(const InputSample& s, Qt::KeyboardModifiers mods, const QPointF& widgetPos) {
     if (m_shapeTool && !m_shapeTool->takes(s.pos))
         acceptShape();  // and the press starts the next stroke
+    landGlide();
     CanvasTool* tool = activeTool();
     if (!tool)
         return false;
@@ -2142,8 +2282,9 @@ const SelectionMask* CanvasView::displayedSelection() const {
     return s ? &*s : nullptr;
 }
 
+// Not for a folder, whose transform leaves the selection where it is.
 bool CanvasView::carriesSessionAnts() const {
-    return m_session && m_session->gpuPreviewActive();
+    return m_session && m_session->gpuPreviewActive() && m_session->originalSelection();
 }
 
 bool CanvasView::carriesAnts() const {
@@ -2254,6 +2395,10 @@ bool CanvasView::beginTransform(std::optional<TransformMode> mode) {
     const auto made = TransformSession::beginTransform(*m_doc, m_doc->currentLayerId(), mode.value_or(options.transformMode), options);
     if (!made) {
         emit message(made.error() == EditError::NoChange ? tr("There is nothing to transform on this layer.") : describe(made.error()));
+        return false;
+    }
+    if (made.value()->liftsNoPixels()) {
+        emit message(tr("There are no pixels in the selection to transform"));
         return false;
     }
     startSession(made.value());

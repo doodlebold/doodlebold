@@ -1,4 +1,5 @@
 // Frame-time benchmark of a Transform handle drag on a large layer (not a test; run by hand).
+// BENCH_FOLDER=10 transforms a folder of ten such layers.
 //   QT_QPA_PLATFORM=xcb DISPLAY=:97 ./doodlebold_transform_bench [gpu|cpu] [width height steps [out.png]]
 // Drives the canvas with the same mouse events as a user: press on the bottom-right corner handle, `steps` moves,
 // release. Prints the time per step (event handling + one repaint() + glFinish) for the first step (one-off setup),
@@ -8,6 +9,7 @@
 #include "core/input/TabletStats.h"
 #include "core/tools/ToolBox.h"
 #include "core/view/ViewNavigator.h"
+#include "platform/SystemUsage.h"
 #include "ui/CanvasView.h"
 
 #include <QApplication>
@@ -26,6 +28,18 @@
 #include <vector>
 
 using namespace doodlebold;
+
+namespace {
+
+constexpr double kBytesPerMiB = 1024.0 * 1024.0;
+
+// The memory only this process uses, MiB, after a step of the transform.
+void printMemory(const char* after) {
+    if (const auto m = platform::usage::memory())
+        std::printf("memory %-12s %6.0f MiB\n", after, double(m->privateBytes) / kBytesPerMiB);
+}
+
+}
 
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
@@ -70,19 +84,37 @@ int main(int argc, char** argv) {
         props.opacity = 60;
         (void)doc.setLayerProps(base, props);
     }
+    // BENCH_FOLDER=n: n such layers, each its own pixels, in a folder that is transformed as one.
+    if (const char* n = std::getenv("BENCH_FOLDER")) {
+        std::vector<LayerId> inside{doc.currentLayerId()};
+        for (int i = 1; i < std::atoi(n); ++i) {
+            inside.push_back(doc.addLayer().value());
+            doc.paintTarget(inside.back()).value()->writeImage(art, QPoint(0, 0));
+        }
+        const LayerId folder = doc.addFolder().value();
+        (void)doc.moveLayers(inside, folder, 0);
+        doc.setCurrentLayer(folder);
+        QCoreApplication::processEvents();
+    }
     if (const char* p = std::getenv("BENCH_PERSPECTIVE")) {
         FixedToolOptions o = tools.fixedOptions();
         o.marquee.perspective = std::atoi(p);
         tools.setFixedOptions(o);
     }
+    canvas.repaint();
+    printMemory("before");
     if (!canvas.beginTransform(TransformMode::Freeform)) {
         std::fprintf(stderr, "cannot begin transform\n");
         return 1;
     }
     TransformSession* s = canvas.transformSession();
     s->setGpuPreview(gpu);
-    QCoreApplication::processEvents();
+    QElapsedTimer starting;
+    starting.start();
+    QCoreApplication::processEvents();  // the pictures round the layer (CanvasView::prepareFloating)
     canvas.repaint();
+    std::printf("pictures ready after %.1f ms\n", double(starting.nsecsElapsed()) / 1e6);
+    printMemory("begun");
 
     const QTransform toWidget = ViewNavigator(doc.view(), QSizeF(canvas.size()), QSizeF(doc.size())).docToWidget();
     const auto send = [&](QEvent::Type type, const QPointF& at0, bool down) {
@@ -129,6 +161,7 @@ int main(int argc, char** argv) {
     }
     if (!out.isEmpty())
         canvas.grabFramebuffer().save(out);
+    printMemory("dragged");
     clock.restart();
     send(QEvent::MouseButtonRelease, corner, false);
     frame();
@@ -141,5 +174,10 @@ int main(int argc, char** argv) {
                 "cpu previews %llu gpu steps %llu\n",
                 gpu ? "gpu" : "cpu", w, h, ms.front(), rest[rest.size() / 2], mean, rest[rest.size() * 95 / 100], rest.back(), rest.size(),
                 release, (unsigned long long)s->cpuPreviewCount(), (unsigned long long)s->gpuPreviewSteps());
+    printMemory("released");
+    clock.restart();
+    canvas.commitTransform();
+    std::printf("commit %.1f ms\n", double(clock.nsecsElapsed()) / 1e6);
+    printMemory("committed");
     return 0;
 }

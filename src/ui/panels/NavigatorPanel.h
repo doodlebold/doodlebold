@@ -36,6 +36,7 @@ public:
     void flushPreview();
     int previewRebuilds() const;
     int previewPartialUpdates() const;
+    bool previewIsWaiting() const;
 
 private:
     void syncControls();

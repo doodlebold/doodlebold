@@ -415,6 +415,67 @@ TEST(LayerOps, MoveIntoFolderAboveIt) {
     EXPECT_EQ(doc.moveLayers({folder}, upper, 0).error(), EditError::NoChange) << "already there";
 }
 
+// New Layer Folder with several layers chosen: the folder is where the topmost of them was, they keep their order in it whichever was
+// chosen first, a chosen folder goes in whole with a chosen layer inside it, and it is all one undo step.
+TEST(LayerOps, FolderHoldsTheChosen) {
+    Document doc(QSize(32, 32), Qt::white);
+    const LayerId bottom = doc.currentLayerId();
+    const LayerId group = doc.addFolder().value();
+    const LayerId inside = doc.addLayer().value();
+    ASSERT_TRUE(doc.moveLayers({inside}, group, 0));
+    doc.setCurrentLayer(group);
+    const LayerId between = doc.addLayer().value();
+    const LayerId clipped = doc.addLayer().value();
+    LayerProps props = doc.layer(clipped)->props;
+    props.clipping = props.locked = true;
+    ASSERT_TRUE(doc.setLayerProps(clipped, props));
+    const LayerId top = doc.addLayer().value();
+    ASSERT_TRUE(doc.addLayerMask(bottom));
+    doc.setCurrentLayer(bottom);
+    doc.setMaskTarget(true);
+    const DocumentState before = doc.state();
+    const int steps = doc.undoStack()->count();
+    const auto idsIn = [&doc](LayerId folder) {
+        std::vector<LayerId> out;
+        for (const LayerNode& n : folder ? doc.layer(folder)->children : doc.layers().root().children)
+            out.push_back(n.props.id);
+        return out;
+    };
+
+    const auto made = doc.addFolderHolding({clipped, inside, bottom, group});
+    ASSERT_TRUE(made);
+    EXPECT_EQ(idsIn(kNoLayer), (std::vector<LayerId>{between, made.value(), top})) << "where the topmost chosen layer was";
+    EXPECT_EQ(idsIn(made.value()), (std::vector<LayerId>{bottom, group, clipped})) << "in their order";
+    EXPECT_EQ(idsIn(group), std::vector<LayerId>{inside}) << "a layer in a chosen folder stays in it";
+    EXPECT_EQ(doc.layer(clipped)->props, props) << "clipped and locked, as a drag leaves it";
+    EXPECT_EQ(doc.currentLayerId(), made.value());
+    EXPECT_FALSE(doc.maskTarget());
+    EXPECT_EQ(doc.undoStack()->count(), steps + 1);
+
+    doc.undoStack()->undo();
+    EXPECT_EQ(doc.layer(made.value()), nullptr);
+    EXPECT_EQ(idsIn(kNoLayer), (std::vector<LayerId>{bottom, group, between, clipped, top}));
+    EXPECT_EQ(doc.currentLayerId(), before.current);
+    EXPECT_EQ(doc.addFolderHolding({}).error(), EditError::NoSuchLayer);
+}
+
+// The new folder goes in the folder the topmost chosen layer is in, and is refused where its layers' own folders would go too deep.
+TEST(LayerOps, FolderHoldingCountsDepth) {
+    DocumentState s = makeState();
+    const LayerId loose = s.current;
+    LayerId deep = kNoLayer;
+    for (int i = 0; i < LayerStack::kMaxFolderLevels - 1; ++i)
+        deep = s.layers.insert(s.layers.makeFolder(QStringLiteral("f")), deep, -1);
+    const LayerId inner = s.layers.insert(s.layers.makeRaster(QStringLiteral("inner")), deep, -1);
+    DocumentState refused = s;
+    const LayerId folder = refused.layers.insert(refused.layers.makeFolder(QStringLiteral("group")), kNoLayer, 0);
+    EXPECT_EQ(layer_ops::addFolderHolding(refused, {inner, folder}).error(), EditError::FoldersTooDeep);
+    const auto made = layer_ops::addFolderHolding(s, {loose, inner});
+    ASSERT_TRUE(made) << "the tenth level";
+    EXPECT_EQ(s.layers.parentOf(made.value())->props.id, deep);
+    EXPECT_EQ(s.layers.parentOf(loose)->props.id, made.value());
+}
+
 // Every other folder delete stays as it was: a folder with something beside it goes with what it holds, and a lone folder holding
 // two layers, or a folder, is still refused for leaving no layer.
 TEST(LayerOps, OtherFolderDeletesUnchanged) {

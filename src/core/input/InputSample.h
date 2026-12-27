@@ -35,6 +35,7 @@ struct InputSample {
     std::uint64_t timestampMs = 0;
     std::uint8_t buttons = ButtonNone;
     PointerKind kind = PointerKind::Unknown;
+    bool operator==(const InputSample&) const = default;
 };
 
 // A mouse's button and a finger give no real pressure.

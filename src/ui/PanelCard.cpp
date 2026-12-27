@@ -64,6 +64,13 @@ void PanelCard::setEdgeGap(const QMargins& gap) {
     update();
 }
 
+void PanelCard::setOutline(const QColor& colour) {
+    if (colour == m_outline)
+        return;
+    m_outline = colour;
+    update();
+}
+
 void PanelCard::setCollapsible(bool collapsible) {
     m_collapsible = collapsible;
     update();
@@ -138,11 +145,12 @@ void PanelCard::paintEvent(QPaintEvent*) {
         return;
     }
     const double radius = Theme::metric(Theme::Metric::CardRadius);
-    const double half = Theme::kBorder / 2.0;  // the edge is crisp with its middle half its width inside
+    const int edge = m_outline.isValid() ? Theme::kBorderStrong : Theme::kBorder;
+    const double half = edge / 2.0;  // the edge is crisp with its middle half its width inside
     QPainterPath card;
     card.addRoundedRect(QRectF(cardRect()).adjusted(half, half, -half, -half), radius, radius);
     p.fillPath(card, Theme::color(Theme::Token::Surface));
-    p.setPen(QPen(Theme::color(Theme::Token::Border), Theme::kBorder));
+    p.setPen(QPen(m_outline.isValid() ? m_outline : Theme::color(Theme::Token::Border), edge));
     p.drawPath(card);
     if (m_collapsible)
         paintChevron(p, collapseRect(), false);

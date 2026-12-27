@@ -9,6 +9,10 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
+
 #include <gtest/gtest.h>
 
 using namespace doodlebold;
@@ -34,6 +38,41 @@ void writeScript(const QString& path, const QByteArray& text, int exitCode = 0) 
     f.setPermissions(f.permissions() | QFileDevice::ExeOwner | QFileDevice::ExeUser);
 }
 #endif
+
+// The PATH Windows keeps for programs started from now on, replaced by `folders` in this process alone; elsewhere there's none.
+class KeptPath {
+public:
+#ifdef Q_OS_WIN
+    explicit KeptPath(const std::wstring& folders) {
+        HKEY environment = nullptr;
+        EXPECT_EQ(RegCreateKeyExW(HKEY_CURRENT_USER, kKey, 0, nullptr, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, nullptr, &m_root, nullptr), 0);
+        EXPECT_EQ(RegCreateKeyExW(m_root, L"Environment", 0, nullptr, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, nullptr, &environment, nullptr), 0);
+        EXPECT_EQ(RegSetValueExW(environment, L"Path", 0, REG_EXPAND_SZ, reinterpret_cast<const BYTE*>(folders.c_str()),
+                                 static_cast<DWORD>((folders.size() + 1) * sizeof(wchar_t))),
+                  0);
+        RegCloseKey(environment);
+        for (const HKEY root : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE})
+            EXPECT_EQ(RegOverridePredefKey(root, m_root), 0);
+    }
+    ~KeptPath() {
+        for (const HKEY root : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE})
+            RegOverridePredefKey(root, nullptr);
+        RegCloseKey(m_root);
+        RegDeleteTreeW(HKEY_CURRENT_USER, kKey);
+    }
+
+private:
+    static constexpr wchar_t kKey[] = L"Software\\DoodleboldTestKeptPath";
+    HKEY m_root = nullptr;
+#else
+    explicit KeptPath(const std::wstring&) {}
+    ~KeptPath() {}
+
+public:
+#endif
+    KeptPath(const KeptPath&) = delete;
+    KeptPath& operator=(const KeptPath&) = delete;
+};
 
 }
 
@@ -144,8 +183,35 @@ TEST(FfmpegLocator, OneOnlyOnThePathRunsOnceApproved) {
     EXPECT_EQ(another.error(), FfmpegError::NotApproved) << "a yes is for that file alone";
 }
 
+#ifdef Q_OS_WIN
+// FFmpeg installed while the program runs, as the "FFmpeg not found" window advises: its folder is in the PATH Windows keeps, not
+// in the one this process started with, and Try Again must find it.
+TEST(FfmpegLocator, OneInstalledSinceIsFound) {
+    QTemporaryDir installed, empty;
+    const QString program = installed.filePath(FfmpegLocator::executableName(QStringLiteral("ffmpeg")));
+    QFile placeholder(program);
+    ASSERT_TRUE(placeholder.open(QIODevice::WriteOnly));
+    placeholder.close();
+    qputenv("DOODLEBOLD_TEST_INSTALLED", installed.path().toLocal8Bit());
+    const QByteArray savedPath = qgetenv("PATH");
+    qputenv("PATH", empty.path().toLocal8Bit());
+    QString offered;
+    {
+        const KeptPath kept(L"C:\\Nowhere;%DOODLEBOLD_TEST_INSTALLED%");
+        offered = FfmpegLocator::onPath();
+        const auto unasked = FfmpegLocator::locate({}, empty.path());
+        ASSERT_FALSE(unasked.ok());
+        EXPECT_EQ(unasked.error(), FfmpegError::NotApproved) << "the user is still asked";
+    }
+    qputenv("PATH", savedPath);
+    qunsetenv("DOODLEBOLD_TEST_INSTALLED");
+    EXPECT_EQ(QFileInfo(offered).canonicalFilePath(), QFileInfo(program).canonicalFilePath());
+}
+#endif
+
 TEST(FfmpegLocator, NothingFoundIsNotFound) {
     QTemporaryDir empty;
+    const KeptPath none(L"");
     const QByteArray savedPath = qgetenv("PATH");
     qputenv("PATH", empty.path().toLocal8Bit());
     const auto found = FfmpegLocator::locate({}, empty.path());

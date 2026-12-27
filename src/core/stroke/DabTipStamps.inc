@@ -130,15 +130,6 @@ bool DabPainter::showEightWet(Laying& laying, const std::vector<GridColumn>& col
         const __m256 kept = _mm256_mul_ps(between(ak[c], bk[c]), over);
         o[c] = _mm256_add_ps(u[c], _mm256_mul_ps(_mm256_sub_ps(kept, u[c]), coverage));
     }
-    if (!m_mixing.transparentColour) {  // a colour never thins what's there, as shown() has it
-        const __m256 thinner =
-            _mm256_and_ps(_mm256_cmp_ps(o[3], u[3], _CMP_LT_OQ), _mm256_cmp_ps(o[3], _mm256_set1_ps(kLeastShownAlpha), _CMP_GT_OQ));
-        if (_mm256_movemask_ps(thinner) != 0) {
-            const __m256 up = _mm256_div_ps(u[3], o[3]);
-            for (__m256& v : o)
-                v = _mm256_blendv_ps(v, _mm256_mul_ps(v, up), thinner);
-        }
-    }
     const __m256 one = _mm256_set1_ps(1.0f), scale = _mm256_set1_ps(static_cast<float>(kChannelOne)), half = _mm256_set1_ps(0.5f);
     __m256 t[4];
     for (int c = 0; c < 4; ++c)
@@ -757,7 +748,7 @@ void DabPainter::prepareMarkerStamps(const Dab& dab, const Premultiplied& paint)
     m_meltAllWhole = std::min(-maths::expm1(-laid) * m_melt, 1.0f);
 }
 
-// Where a pixel's whole opacity is kept: in its tile's record, laid pixel by pixel; none on the grid.
+// Where a pixel's whole opacity is kept: in its tile's record with a blot map (keepsWhole); none with a brush shape.
 float* DabPainter::wholeAt(Reach& reach, std::size_t index) {
     return reach.whole.data() ? reach.whole.data() + index : nullptr;
 }
@@ -1006,7 +997,7 @@ void DabPainter::layMarkerAt(const Dab& dab, const Premultiplied& paint, Laying&
                              int x, int y, MarkerClimb* climb, const std::vector<BandStamp>& band) const {
     float opacity = record.value;
     float strength = record.shape;
-    float wholeOpacity = record.whole ? *record.whole : 0.0f;  // on the grid none is kept: it climbs from nothing, unread
+    float wholeOpacity = record.whole ? *record.whole : 0.0f;  // none is kept with a brush shape: it climbs from nothing, unread
     const float opacityBefore = opacity, strengthBefore = strength, wholeBefore = wholeOpacity;
     float laid = 0.0f;
     bool allWhole = band.size() == dab.count;  // a stamp not over the band lays nothing at this pixel
@@ -1109,9 +1100,9 @@ inline void DabPainter::keepMarkerPixel(const Premultiplied& paint, Laying& layi
     Reach& reach = *laying.reach;
     Channel* px = laying.tile->px.data() + index * 4;
     const bool first = record.held <= 0.0f;
-    if (first && reach.under.owned() && reach.markerCell == 0)  // on the grid it's kept from the start
+    if (first && reach.under.owned())
         reach.under[index] = readPixel(px);
-    // Only the Marker's grid melts: laid pixel by pixel it works out no blur (paintDab), so what's under is kept as it was read. Where
+    // With meltColourOnly, as the Marker is set up, it works out no blur (paintDab), so what's under is kept as it was read. Where
     // every stamp is whole, the paint laid is the same sum everywhere, so its melt is the dab's. Where nothing was under the stroke, the
     // melt, which changes only colour, leaves nothing as nothing, so the blur isn't read.
     if ((m_wet || m_coarseWet) && !(m_mixing.meltColourOnly && reach.under[index] == Premultiplied{})) {
@@ -1146,7 +1137,7 @@ inline void DabPainter::showMarkerPixel(const Premultiplied& paint, Laying& layi
     // - With a blot map, once a stamp has covered the pixel wholly, all of the colour, at any pressure, as the reference's body over
     //   paint. Until then, its opacity over the opacity it would have had if every stamp that reached it had covered it wholly (its
     //   whole opacity), held to 1: what the same stroke shows as alpha on an empty layer, as a share of a wholly covered pixel's.
-    // - With a brush shape, and on the grid, which keep no whole opacity: its opacity over the dab's top, held to 1. So below full
+    // - With a brush shape, which keeps no whole opacity: its opacity over the dab's top, held to 1. So below full
     //   pressure, where the opacity climbs slowly and stops short of the top, the ground shows through a whole speck, as through the
     //   reference's: over 40 px stripes its Splatter specks let through 0.6 % of the ground at full pressure and 61 % at 0.4.
     // layBlotMarkerRow shows eight pixels at once the same way (markerShowEight).

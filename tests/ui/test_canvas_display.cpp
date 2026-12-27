@@ -1,3 +1,4 @@
+#include "CanvasFrames.h"
 #include "core/document/Document.h"
 #include "core/input/TabletStats.h"
 #include "core/raster/TiledImage.h"
@@ -124,11 +125,11 @@ TEST(CanvasDisplay, ALargerCanvasIsCutWithinTheLimit) {
 
 // A canvas cut into textures looks as it would in one, magnified, at its pixels, zoomed out with and without mipmaps and
 // turned, right across the cuts.
-TEST(CanvasDisplay, CutCanvasMatchesOneTexture) {
+TEST(CanvasDisplay, CutCanvasMatchesOneTextureOnGl) {
+    DOODLEBOLD_NEEDS_OPENGL();
     const QImage picture = pattern(QSize(2048, 1024));
     View whole(picture, 0);
-    if (!whole.canvas->isValid() || whole.canvas->grabFramebuffer().isNull())
-        GTEST_SKIP() << "no OpenGL on this platform";
+    ASSERT_TRUE(whole.canvas->isValid());
     View cut(picture, 1024);
     const QPointF onACut(1024, 512);
     struct Shot {
@@ -149,7 +150,8 @@ TEST(CanvasDisplay, CutCanvasMatchesOneTexture) {
 // last row and column too, on a canvas whose last blocks are part off it, as 12033 x 12021 is at 16: the reduced picture's last
 // pixels are the average of the canvas pixels in their block, and each of its pixels lies over its own block, not stretched over the
 // canvas. The teal's white right part starts on a block's edge far from the left, where a stretch moves it most.
-TEST(CanvasDisplay, ReducedViewMatchesMipmaps) {
+TEST(CanvasDisplay, ReducedViewMatchesMipmapsOnGl) {
+    DOODLEBOLD_NEEDS_OPENGL();
     constexpr int kBlock = 16;  // the reduced picture's blocks at kZoom
     constexpr double kZoom = 1.0 / kBlock;
     // Levels a channel may differ by. The mipmaps' level-4 pixels are 1601 / 100 canvas pixels across, not 16, so at the white's edge
@@ -161,8 +163,7 @@ TEST(CanvasDisplay, ReducedViewMatchesMipmaps) {
     picture.fill(QColor(0, 68, 71));
     QPainter(&picture).fillRect(QRect(QPoint(kBlock * 80, 0), size), Qt::white);
     View view(picture, 0);
-    if (!view.canvas->isValid() || view.canvas->grabFramebuffer().isNull())
-        GTEST_SKIP() << "no OpenGL on this platform";
+    ASSERT_TRUE(view.canvas->isValid());
     const QPointF middle(size.width() / 2.0, size.height() / 2.0);
     const QImage reduced = view.shot(kZoom, 0, false, middle);
     CanvasView::setReducedViewForTesting(false);
@@ -170,4 +171,82 @@ TEST(CanvasDisplay, ReducedViewMatchesMipmaps) {
     CanvasView::setReducedViewForTesting(true);
     ASSERT_EQ(reduced.size(), mipmapped.size());
     EXPECT_LE(largestDifference(reduced, mipmapped), kTolerance);
+}
+
+// A canvas with styles is never drawn from less than its half-size picture, where a stroke or bevel of a few pixels still has its shape:
+// zoomed far out it looks as it does from the full texture, shown Fast too, whose picture would otherwise be sampled without mipmaps.
+// Without that stop it was 96 levels off here (llvmpipe), and Fast without them 149.
+TEST(CanvasDisplay, StylesStopAtHalfSizeOnGl) {
+    DOODLEBOLD_NEEDS_OPENGL();
+    constexpr double kZoom = 1.0 / 16;
+    constexpr int kTolerance = 16;  // ReducedViewMatchesMipmaps'
+    QImage picture(1600, 960, QImage::Format_ARGB32_Premultiplied);
+    picture.fill(Qt::transparent);
+    QPainter(&picture).fillRect(QRect(300, 200, 900, 500), QColor(200, 90, 40));
+    View view(picture, 0);
+    ASSERT_TRUE(view.canvas->isValid());
+    LayerProps props = view.doc.currentLayer()->props;
+    LayerStyles styles;
+    styles.stroke.on = styles.bevel.on = true;
+    styles.stroke.size = 6;
+    styles.stroke.paint.colour = 0xff000000;
+    props.styles = styles;
+    ASSERT_TRUE(view.doc.setLayerProps(view.doc.currentLayerId(), props).ok());
+    const QPointF middle(800, 480);
+    const QImage reduced = view.shot(kZoom, 0, false, middle);
+    CanvasView::setReducedViewForTesting(false);
+    const QImage mipmapped = view.shot(kZoom, 0, false, middle);
+    CanvasView::setReducedViewForTesting(true);
+    EXPECT_LE(largestDifference(reduced, mipmapped), kTolerance);
+    EXPECT_EQ(largestDifference(view.shot(kZoom, 0, true, middle), reduced), 0) << "Fast";
+}
+
+// After showInViewFirst a frame draws only what is in view, and the rest once the view rests or is moved to it, always as if all of it
+// had been drawn. Without it a change goes up whole, as ever.
+TEST(CanvasDisplay, InViewFirstThenTheRestOnGl) {
+    DOODLEBOLD_NEEDS_OPENGL();
+    constexpr int kSettleMs = 5000;
+    QImage picture(3000, 2000, QImage::Format_ARGB32_Premultiplied);
+    picture.fill(Qt::transparent);
+    {
+        QPainter p(&picture);
+        for (int x = 100; x < picture.width(); x += 400)
+            p.fillRect(QRect(x, 100, 200, 1700), QColor(200, 90, 40));
+    }
+    View view(picture, 0);
+    ASSERT_TRUE(view.canvas->isValid());
+    const LayerId layer = view.doc.currentLayerId();
+    LayerStyles styles;
+    styles.stroke.on = styles.dropShadow.on = true;
+    const auto settle = [&] {
+        QElapsedTimer waited;
+        waited.start();
+        while (view.canvas->isBehindForTesting() && waited.elapsed() < kSettleMs)
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        return !view.canvas->isBehindForTesting();
+    };
+    const QPointF left(300, 500), right(2700, 1500);
+    for (const double zoom : {1.0, 0.4}) {
+        SCOPED_TRACE(zoom);
+        view.shot(zoom, 0, false, left);
+        EXPECT_TRUE(settle());
+
+        ++styles.stroke.size;
+        view.canvas->showInViewFirst();
+        view.doc.previewLayerStyles({layer}, {}, styles, styles.dropShadow.light.angle);
+        const QImage seen = view.shot(zoom, 0, false, left);
+        EXPECT_TRUE(view.canvas->isBehindForTesting()) << "the part out of view waits";
+        const QImage moved = view.shot(zoom, 0, false, right);
+        EXPECT_TRUE(settle());
+        const QImage rested = view.shot(zoom, 0, false, right);
+
+        // The same values again, all drawn at once.
+        view.doc.endStylesPreview();
+        view.shot(zoom, 0, false, left);
+        EXPECT_TRUE(settle());
+        view.doc.previewLayerStyles({layer}, {}, styles, styles.dropShadow.light.angle);
+        EXPECT_EQ(largestDifference(view.shot(zoom, 0, false, left), seen), 0);
+        EXPECT_EQ(largestDifference(view.shot(zoom, 0, false, right), moved), 0);
+        EXPECT_EQ(largestDifference(moved, rested), 0);
+    }
 }

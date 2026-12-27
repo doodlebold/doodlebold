@@ -215,8 +215,9 @@ TEST_F(FramesMenuTest, LayerMenuBecomesFrames) {
     select(1, 4);
     EXPECT_EQ(top("Layer")->text(), QStringLiteral("Frames"));
     EXPECT_EQ(top("Layer")->objectName(), QStringLiteral("Layer"));
-    for (const char* id : {"layer.newNormal", "layer.newFolder", "layer.copy", "layer.delete", "layer.fill", "layer.rasterize",
-                           "layer.transferDown", "layer.transform"})
+    for (const char* id :
+         {"layer.newNormal", "layer.newFolder", "layer.copy", "layer.delete", "layer.fill", "layer.rasterize", "layer.transferDown",
+          "layer.transform", "layer.styles", "layer.copyStyles", "layer.pasteStyles", "layer.clearStyles"})
         EXPECT_FALSE(command(id)->isEnabled()) << id;
     for (const char* id :
          {"layer.erase", "layer.mergeVisible", "layer.flatten", "layer.flipH", "layer.flipV", "layer.rotateCCW", "layer.rotateCW",
@@ -399,7 +400,8 @@ TEST_F(FramesMenuTest, EffectsActOnSameName) {
     EXPECT_FALSE(window->effects()->isBusy());
 }
 
-// The Layers panel greyed, saying so, while several frames are selected; as it was with one, or after a press elsewhere.
+// The Layers panel greyed while several frames are selected, saying so in the middle of the list's place, where no layer is listed; as
+// it was with one, or after a press elsewhere. Nothing in it moves.
 TEST_F(FramesMenuTest, LayersPanelGreysOut) {
     linesInFrames();
     auto* layers = window->findChild<LayerPanel*>();
@@ -410,10 +412,22 @@ TEST_F(FramesMenuTest, LayersPanelGreysOut) {
     select(2, 2);
     EXPECT_FALSE(layers->framesSelected());
     EXPECT_TRUE(note->isHidden());
-    EXPECT_TRUE(layers->findChild<QWidget*>(QStringLiteral("layerTree"))->isEnabled());
+    auto* tree = layers->findChild<QTreeView*>(QStringLiteral("layerTree"));
+    EXPECT_TRUE(tree->isEnabled());
+    ASSERT_TRUE(tree->isVisible());
+    const QRect list = tree->geometry();
+    const auto* settings = layers->findChild<QWidget*>(QStringLiteral("opacityBar"));
+    const QPoint settingsAt = settings->mapTo(layers, QPoint());
     select(1, 3);
     EXPECT_TRUE(layers->framesSelected());
-    EXPECT_FALSE(note->isHidden());
+    EXPECT_TRUE(note->isVisible());
+    EXPECT_FALSE(tree->isVisible()) << "no layer is listed";
+    EXPECT_EQ(note->geometry(), list);
+    EXPECT_EQ(note->alignment() & Qt::AlignCenter, Qt::AlignCenter);
+    EXPECT_EQ(settings->mapTo(layers, QPoint()), settingsAt);
+    const QSize least = tree->minimumSizeHint().expandedTo(tree->minimumSize());
+    const QSize text(note->minimumSizeHint().width(), note->heightForWidth(least.width()));
+    EXPECT_EQ(text.expandedTo(least), least) << "the panel can be made as small as before";
     for (const char* name : {"layerTree", "opacityBar", "blendModeCombo", "newLayerButton", "deleteButton"})
         EXPECT_FALSE(layers->findChild<QWidget*>(QString::fromLatin1(name))->isEnabled()) << name;
     settle();
@@ -423,6 +437,8 @@ TEST_F(FramesMenuTest, LayersPanelGreysOut) {
     settle();
     EXPECT_FALSE(layers->framesSelected());
     EXPECT_TRUE(note->isHidden());
+    EXPECT_TRUE(tree->isVisible());
+    EXPECT_EQ(tree->geometry(), list);
     EXPECT_TRUE(layers->findChild<QWidget*>(QStringLiteral("opacityBar"))->isEnabled());
 }
 
@@ -711,11 +727,11 @@ namespace {
 // Every command off while several frames are selected (decided 2026-12-14 and 2026-12-15): the Frames menu's one-layer
 // commands, Selection's, Edit's two drawn on one frame, and the layer commands that are only keys.
 constexpr const char* kOffWithSeveralFrames[] = {
-    "layer.newNormal",  "layer.newFolder",    "layer.copy",          "layer.delete",         "layer.fill",
-    "layer.rasterize",  "layer.transferDown", "layer.transform",     "selection.all",        "selection.deselect",
-    "selection.invert", "selection.dilate",   "selection.erode",     "selection.dilate1",    "selection.erode1",
-    "selection.show",   "edit.copyBounds",    "edit.pasteKeep",      "layer.forward",        "layer.backward",
-    "layer.toFront",    "layer.toBack",       "layer.selectForward", "layer.selectBackward", "layer.selectMask"};
+    "layer.newNormal",    "layer.newFolder",   "layer.copy",       "layer.delete",       "layer.fill",          "layer.rasterize",
+    "layer.transferDown", "layer.transform",   "selection.all",    "selection.deselect", "selection.invert",    "selection.dilate",
+    "selection.erode",    "selection.dilate1", "selection.erode1", "selection.show",     "edit.copyBounds",     "edit.pasteKeep",
+    "layer.forward",      "layer.backward",    "layer.toFront",    "layer.toBack",       "layer.selectForward", "layer.selectBackward",
+    "layer.selectMask",   "layer.styles",      "layer.copyStyles", "layer.pasteStyles",  "layer.clearStyles"};
 
 // A key no command has by default, for the commands that have none, so each can be pressed.
 constexpr QKeyCombination kSpareKey{Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier, Qt::Key_F9};

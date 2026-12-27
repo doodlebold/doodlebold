@@ -25,6 +25,7 @@
 #include <QStandardPaths>
 #include <QTabletEvent>
 #include <QTableWidget>
+#include <QPainter>
 #include <QTemporaryDir>
 #include <QUrl>
 
@@ -119,7 +120,7 @@ TEST_F(ResourcesPageTest, ShowsOneKindAsAGrid) {
     QStringList labels;
     for (int i = 0; i < kinds->count(); ++i)
         labels << kinds->itemText(i);
-    EXPECT_EQ(labels, (QStringList{"Blot Maps", "Bristles", "Brush Shapes", "Brush Textures", "Paper Textures"}));
+    EXPECT_EQ(labels, (QStringList{"Blot Maps", "Bristles", "Brush Shapes", "Brush Textures", "Paper Textures", "Patterns"}));
     EXPECT_EQ(page->kind(), ResourceKind::BlotMap);
     EXPECT_EQ(shown(), (QStringList{"Blots", "Fine Blots", "Mottled Blots"}));
     page->showKind(ResourceKind::Shape);
@@ -133,6 +134,27 @@ TEST_F(ResourcesPageTest, ShowsOneKindAsAGrid) {
         EXPECT_TRUE(button(name)) << name;
     page->showKind(ResourceKind::BlotMap);
     EXPECT_TRUE(test::saveScreenshot(page->grab(), QStringLiteral("options_resources")));
+}
+
+// Patterns, for the Layer Styles, start empty and take pictures in colour, and no tool can be made of one.
+TEST_F(ResourcesPageTest, PatternsAreInColour) {
+    page->showKind(ResourceKind::Pattern);
+    EXPECT_TRUE(shown().isEmpty());
+    QImage dots(48, 48, QImage::Format_RGB32);
+    dots.fill(QColor(60, 140, 230));
+    QPainter(&dots).fillRect(QRect(12, 12, 24, 24), QColor(250, 200, 40));
+    const QString file = folder.filePath(QStringLiteral("Dots.png"));
+    ASSERT_TRUE(dots.save(file));
+    page->files = {file};
+    button("resourceAddButton")->click();
+    EXPECT_EQ(shown(), QStringList{QStringLiteral("Dots")});
+    const BrushResource* r = library->lookup(ResourceKind::Pattern, QStringLiteral("Dots"));
+    ASSERT_TRUE(r);
+    EXPECT_EQ(r->image.pixelColor(20, 20), QColor(250, 200, 40));
+    const QIcon icon = page->findChild<QListWidget*>(QStringLiteral("resourceGrid"))->item(0)->icon();
+    const QSize size = icon.availableSizes().value(0);
+    EXPECT_EQ(icon.pixmap(size, QIcon::Selected).toImage(), icon.pixmap(size, QIcon::Normal).toImage()) << "not tinted when selected";
+    EXPECT_TRUE(test::saveScreenshot(page->grab(), QStringLiteral("options_resources_patterns")));
 }
 
 TEST_F(ResourcesPageTest, BuiltInsAreReadOnly) {
@@ -249,6 +271,24 @@ TEST_F(ResourcesPageTest, DroppedImagesAreAdded) {
     QCoreApplication::sendEvent(page.get(), &drop);
     EXPECT_NE(library->paperTexture(QStringLiteral("Rough Sheet")), nullptr);
     EXPECT_EQ(library->ofKind(ResourceKind::PaperTexture).size(), builtIn + 1) << "the picture, not the text file";
+}
+
+// As FileMenuTest.DroppedFilesAreNeverMoved.
+TEST_F(ResourcesPageTest, DroppedImagesAreNeverMoved) {
+    page->showKind(ResourceKind::PaperTexture);
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(picture(QStringLiteral("Rough Sheet"), 90))});
+    const Qt::DropActions offered = Qt::CopyAction | Qt::MoveAction | Qt::LinkAction;
+    QDragEnterEvent enter(QPoint(10, 10), offered, &mime, Qt::LeftButton, Qt::ShiftModifier);
+    enter.setDropAction(Qt::MoveAction);
+    QCoreApplication::sendEvent(page.get(), &enter);
+    EXPECT_TRUE(enter.isAccepted());
+    EXPECT_EQ(enter.dropAction(), Qt::CopyAction);
+    QDropEvent drop(QPointF(10, 10), offered, &mime, Qt::LeftButton, Qt::ShiftModifier);
+    drop.setDropAction(Qt::MoveAction);
+    QCoreApplication::sendEvent(page.get(), &drop);
+    EXPECT_TRUE(drop.isAccepted());
+    EXPECT_EQ(drop.dropAction(), Qt::CopyAction);
 }
 
 TEST_F(ResourcesPageTest, OpenFolderOpensThatKindsFolder) {

@@ -424,6 +424,25 @@ TEST(SafeSave, OverTheOpenFileAndSaveAs) {
     EXPECT_EQ(filesIn(saved.dir.path()).size(), 2);
 }
 
+// A path past 260 characters, which Windows takes only in a form of its own: opened there, so it must save there too.
+TEST(SafeSave, LongPathIsSaved) {
+    constexpr int kFolderNameLength = 100;  // three of them pass the 260
+    QTemporaryDir dir;
+    QString folder = dir.path();
+    for (const QChar letter : {QLatin1Char('a'), QLatin1Char('b'), QLatin1Char('c')})
+        folder += QLatin1Char('/') + QString(kFolderNameLength, letter);
+    ASSERT_TRUE(QDir().mkpath(folder));
+    const QString path = folder + QStringLiteral("/canvas.doodle");
+    for (const DocumentContent& content : {richContent(), otherContent()}) {  // a new file, then over it
+        const auto done = DoodleFormat::saveKeepingFrames(content, path);
+        ASSERT_TRUE(done) << qPrintable(done.error().describe());
+        const auto back = io::loadFile(path);
+        ASSERT_TRUE(back);
+        expectSameContent(content, back.value().content);
+    }
+    EXPECT_EQ(filesIn(folder), QStringList{QStringLiteral("canvas.doodle")});
+}
+
 // ---- Leftovers of killed saves, removed by the next save of the same file ----
 
 namespace {

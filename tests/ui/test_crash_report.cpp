@@ -24,7 +24,19 @@ namespace {
 constexpr char kChildVariable[] = "DOODLEBOLD_CRASH_REPORT_CHILD";
 constexpr char kBadPointer[] = "bad-pointer";
 constexpr char kHeapCorruption[] = "heap-corruption";
+constexpr char kStackOverflow[] = "stack-overflow";
 constexpr int kChildMs = 60000;  // the child starts the whole test program, which takes a second or two
+
+#ifdef Q_OS_WIN
+constexpr int kFrameBytes = 1024;  // of stack at each call, so a few thousand calls use it up
+
+// Calls itself until the stack is used up. `depth` never gets to -1; it's there so the compiler can't tell.
+int overflowTheStack(volatile int depth) {
+    volatile char frame[kFrameBytes];
+    frame[0] = char(depth);
+    return depth == -1 ? 0 : overflowTheStack(depth + 1) + frame[0];
+}
+#endif
 
 QString crashAChild(const char* how) {
     QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
@@ -63,6 +75,8 @@ TEST_F(CrashReport, CrashingChild) {
 #endif
     crash_report::install();
 #ifdef Q_OS_WIN
+    if (how == kStackOverflow)
+        overflowTheStack(0);
     // STATUS_HEAP_CORRUPTION, raised as the heap's own check raises it.
     constexpr DWORD kHeapCorruptionCode = 0xC0000374;
     if (how == kHeapCorruption)
@@ -90,6 +104,12 @@ TEST_F(CrashReport, BadPointerLeavesAReport) {
 }
 
 #ifdef Q_OS_WIN
+TEST_F(CrashReport, StackOverflowIsReported) {
+    const QString report = crashAChild(kStackOverflow);
+    EXPECT_TRUE(report.contains(QStringLiteral("Crash: stack overflow 0xC00000FD\n"))) << report.toStdString();
+    EXPECT_TRUE(report.contains(QStringLiteral("Stack:\n  #0 "))) << report.toStdString();
+}
+
 TEST_F(CrashReport, HeapCorruptionIsReported) {
     const QString report = crashAChild(kHeapCorruption);
     EXPECT_TRUE(report.contains(QStringLiteral("Crash: heap corruption 0xC0000374\n"))) << report.toStdString();

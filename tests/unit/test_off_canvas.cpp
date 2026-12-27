@@ -12,7 +12,12 @@
 #include <QBuffer>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
+#include <map>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -181,6 +186,105 @@ TEST(OffCanvas, ASelectionKeepsTheStrokeInsideIt) {
     stroke(doc, ToolType::Pencil, QPointF(60, 75), QPointF(-120, 75));
     EXPECT_FALSE(hasInk(doc.layer(layer)->pixels, QRect(-110, 70, 20, 10))) << "nothing is selected out there";
     EXPECT_TRUE(hasInk(doc.layer(layer)->pixels, QRect(20, 70, 20, 10)));
+}
+
+namespace {
+
+using TilePixels = std::map<std::pair<int, int>, std::vector<Channel>>;
+
+TilePixels pixelsOf(const TiledImage& image) {
+    TilePixels out;
+    for (const auto& [coord, tile] : image.tiles())
+        if (tile)
+            out[{coord.x, coord.y}] = std::vector<Channel>(tile->px.begin(), tile->px.end());
+    return out;
+}
+
+// Only its tiles wholly past the canvas.
+TilePixels pastCanvas(TilePixels pixels, QSize canvas) {
+    std::erase_if(pixels, [&](const auto& tile) {
+        return TileCoord{tile.first.first, tile.first.second}.pixelRect().intersects(QRect(QPoint(), canvas));
+    });
+    return pixels;
+}
+
+}
+
+// From 500 px the Brush and Water Color lay the transparent colour and Preserve Opacity on a grid whose last points lie past the canvas.
+// They leave no trace there: a layer with nothing past the edge gets no tile there, and a moved one keeps those it had as they were, also in
+// undo, redo and a saved file. Up to the edge the stroke is as strong as further in.
+TEST(OffCanvas, WideEdgeStrokeStaysOnIt) {
+    constexpr std::array kCanvases{QSize(192, 128), QSize(203, 150)};  // whole tiles, and not
+    constexpr int kMoved = 60;  // px a moved layer is moved right and down by, so that it holds pixels past the canvas
+    constexpr int kFurtherIn = 12;  // px from the edge, past the widest cell
+    constexpr double kLevels = 1.0;  // 8-bit levels
+    for (const QSize canvas : kCanvases)
+        for (const ToolType tool : {ToolType::Brush, ToolType::WaterColor})
+            for (const int size : {7000, 15000, 35000})  // tenths of a px: points two, four and eight px apart
+                for (const bool transparent : {true, false})
+                    for (const auto& [selected, moved] : {std::pair{false, false}, std::pair{false, true}, std::pair{true, true}}) {
+                        SCOPED_TRACE(::testing::Message()
+                                     << toolTypeName(tool).toStdString() << ", " << size / 10 << " px, "
+                                     << (transparent ? "transparent" : "Preserve Opacity") << (selected ? ", selected" : "")
+                                     << (moved ? ", moved" : "") << ", canvas " << canvas.width() << " px wide");
+                        Document doc(canvas, Qt::white);
+                        const LayerId layer = doc.currentLayerId();
+                        ASSERT_TRUE(doc.fillLayer(layer, QColor(20, 90, 200)).ok());
+                        if (moved)
+                            ASSERT_TRUE(doc.moveLayerExactly(layer, transform::Turn::None, QPoint(kMoved, kMoved)).ok());
+                        if (!transparent) {
+                            LayerProps props = doc.layer(layer)->props;
+                            props.preserveOpacity = true;
+                            ASSERT_TRUE(doc.setLayerProps(layer, props).ok());
+                        }
+                        const QPoint selectedFrom(canvas.width() / 2, canvas.height() / 2), last(canvas.width() - 1, canvas.height() - 1);
+                        if (selected)
+                            ASSERT_TRUE(doc.setSelection(selection::marquee(canvas, selectedFrom, last)).ok());
+                        const TilePixels before = pixelsOf(doc.layer(layer)->pixels);
+                        ASSERT_EQ(pastCanvas(before, canvas).empty(), !moved);
+
+                        BrushSettings settings = defaultSettings(tool);
+                        settings.size = size;
+                        settings.edge = kEdgePresets - 1;
+                        StrokeController sc(&doc);
+                        const double w = canvas.width(), h = canvas.height();
+                        ASSERT_TRUE(sc.begin(at(w * 2.0, h * 0.5), transparent ? QColor(Qt::transparent) : kInk, settings).ok());
+                        for (const QPointF p : {QPointF(w * 0.8, h * 0.6), QPointF(w * 0.9, h * 0.9), QPointF(w * 2.0, h * 2.0)})
+                            sc.add(at(p.x(), p.y()));
+                        sc.finish();
+
+                        const TiledImage& pixels = doc.layer(layer)->pixels;
+                        const TilePixels after = pixelsOf(pixels);
+                        EXPECT_NE(after, before);
+                        EXPECT_EQ(pastCanvas(after, canvas), pastCanvas(before, canvas));
+                        const auto apart = [&](QPoint a, QPoint b) {
+                            double most = 0.0;
+                            for (std::size_t c = 0; c < 4; ++c)
+                                most = std::max(most, std::abs(double(pixels.pixel(a.x(), a.y())[c]) - pixels.pixel(b.x(), b.y())[c]));
+                            return most * 255.0 / kChannelOne;
+                        };
+                        const QPoint in = last - QPoint(kFurtherIn, kFurtherIn);
+                        EXPECT_LE(apart({last.x(), in.y()}, in), kLevels) << "right edge";
+                        EXPECT_LE(apart({in.x(), last.y()}, in), kLevels) << "bottom edge";
+                        EXPECT_LE(apart(last, in), kLevels) << "corner";
+                        if (selected)
+                            for (const QPoint p : {QPoint(last.x(), kMoved + 1), QPoint(kMoved + 1, last.y())})
+                                EXPECT_EQ(pixels.pixel(p.x(), p.y())[2], pixels.pixel(kMoved + 1, kMoved + 1)[2]) << "not selected";
+
+                        QBuffer file;
+                        file.open(QIODevice::ReadWrite);
+                        const DocumentContent content = doc.content();
+                        ASSERT_TRUE(DoodleFormat().write(content, file, {}).ok());
+                        file.seek(0);
+                        const auto loaded = DoodleFormat().read(file);
+                        ASSERT_TRUE(loaded.ok()) << qPrintable(loaded.error().describe());
+                        EXPECT_EQ(pixelsOf(loaded.value().content.state.layers.root().children.front().pixels), after);
+
+                        ASSERT_TRUE(doc.undo().ok());
+                        EXPECT_EQ(pixelsOf(doc.layer(layer)->pixels), before);
+                        ASSERT_TRUE(doc.redo().ok());
+                        EXPECT_EQ(pixelsOf(doc.layer(layer)->pixels), after);
+                    }
 }
 
 TEST(OffCanvas, MaskPastEdgeIsHarmless) {

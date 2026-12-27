@@ -1,4 +1,5 @@
 #include "core/options/AppOptions.h"
+#include "core/paint/StrokeMemory.h"
 #include "core/document/Document.h"
 #include "core/selection/SelectionOps.h"
 #include "core/io/FileIo.h"
@@ -9,6 +10,7 @@
 #include "ui/FileController.h"
 #include "ui/JpegQualityDialog.h"
 #include "ui/NewCanvasDialog.h"
+#include "ui/PointingTip.h"
 #include "ui/PluginQuestions.h"
 #include "ui/MainWindow.h"
 #include "ScreenshotSupport.h"
@@ -107,7 +109,14 @@ protected:
         return cutAnswer;
     }
 
+    bool askLostStyles(const QString&, const QString& fileName, const QStringList& layers) override {
+        stylesAsked << QStringLiteral("%1: %2").arg(fileName, layers.join(QLatin1Char(',')));
+        return stylesAnswer;
+    }
+
 public:
+    bool stylesAnswer = false;
+    QStringList stylesAsked;
     bool scaleDownAnswer = true;
     QStringList scaleDownAsked;
     bool cutAnswer = false;
@@ -366,8 +375,8 @@ TEST(NewCanvasDialogTest, BackgroundComboAndSwatch) {
 
 TEST(NewCanvasDialogTest, TransparencyStaysTransparent) {
     NewCanvasDialog dlg(QStringLiteral("NewCanvas1"), NewCanvasValues{}, defaultCanvasPresets());
-    dlg.fields()->backgroundCombo()->setCurrentIndex(dlg.fields()->backgroundCombo()->findData(
-        static_cast<int>(BackgroundMode::TransparencyBrightChecker)));
+    dlg.fields()->backgroundCombo()->setCurrentIndex(
+        dlg.fields()->backgroundCombo()->findData(static_cast<int>(BackgroundMode::TransparencyBrightChecker)));
     dlg.fields()->pickColor = [](const QColor&) -> std::optional<QColor> { return QColor(10, 200, 30); };
     dlg.fields()->swatch()->click();
     EXPECT_EQ(dlg.answer().values.background, (CanvasBackground{BackgroundMode::TransparencyColor, QColor(10, 200, 30)}));
@@ -444,20 +453,72 @@ TEST(NewCanvasDialogTest, EmptyNameFallsBack) {
     EXPECT_EQ(dlg.answer().fileName, QStringLiteral("Sketch"));
 }
 
-TEST(NewCanvasDialogTest, SizeIsLimitedToWhatDoodleboldOpens) {
+TEST(NewCanvasDialogTest, TooLargeASizeGreysOk) {
     NewCanvasDialog dlg(QStringLiteral("NewCanvas1"), NewCanvasValues{}, defaultCanvasPresets());
-    EXPECT_TRUE(dlg.fields()->limitLabel()->isHidden());
+    const auto* pixels = dlg.findChild<QLabel*>(QStringLiteral("pixelsLabel"));
+    EXPECT_TRUE(dlg.okButton()->isEnabled());
+    EXPECT_EQ(dlg.tip()->text(), QString());
     type(dlg.fields()->widthEdit(), QStringLiteral("99999"));
-    EXPECT_EQ(dlg.answer().values.pixels.width(), kMaxCanvasSide);
-    EXPECT_FALSE(dlg.fields()->limitLabel()->isHidden()) << "it says so plainly";
-    EXPECT_EQ(dlg.fields()->limitLabel()->text(), QStringLiteral("Canvases are at most 16384 × 16384 pixels."));
+    EXPECT_FALSE(dlg.okButton()->isEnabled());
+    EXPECT_EQ(dlg.tip()->text(), QStringLiteral("Canvases are at most 16384 × 16384 pixels.")) << "it says so plainly";
+    EXPECT_EQ(dlg.okButton()->accessibleDescription(), dlg.tip()->text());
     emit dlg.fields()->widthEdit()->editingFinished();
-    EXPECT_EQ(dlg.fields()->widthEdit()->text(), QString::number(kMaxCanvasSide));
-    EXPECT_FALSE(dlg.fields()->limitLabel()->isHidden()) << "still, beside the size it was limited to";
+    EXPECT_EQ(dlg.fields()->widthEdit()->text(), QStringLiteral("99999")) << "never changed for the user";
+    EXPECT_EQ(pixels->text(), QString::fromUtf8("99999 × 1500"));
+    EXPECT_EQ(dlg.answer().values.pixels.width(), kMaxCanvasSide) << "no answer holds a size no canvas can have";
+    dlg.fields()->sizeUnitCombo()->setCurrentIndex(1);
+    EXPECT_EQ(pixels->text(), QString::fromUtf8("99999 × 1500")) << "in inches too";
+    EXPECT_FALSE(dlg.okButton()->isEnabled());
+    dlg.fields()->sizeUnitCombo()->setCurrentIndex(0);
     type(dlg.fields()->widthEdit(), QStringLiteral("16384"));
-    EXPECT_TRUE(dlg.fields()->limitLabel()->isHidden());
+    EXPECT_TRUE(dlg.okButton()->isEnabled());
+    EXPECT_EQ(dlg.tip()->text(), QString());
+    type(dlg.fields()->widthEdit(), QStringLiteral("16385"));
+    choose(dlg.presetCombo(), 1);
+    EXPECT_TRUE(dlg.okButton()->isEnabled()) << "a preset that fits";
     type(dlg.fields()->heightEdit(), QStringLiteral("abc"));
     EXPECT_GE(dlg.answer().values.pixels.height(), 1);
+}
+
+TEST(NewCanvasDialogTest, TooMuchMemoryGreysOk) {
+    test::applyTheme();
+    constexpr std::int64_t kRoom = std::int64_t{500} << 20;
+    stroke_memory::setPolicy({stroke_memory::heldBytes() + kRoom, true});
+    NewCanvasDialog dlg(QStringLiteral("NewCanvas1"), NewCanvasValues{}, defaultCanvasPresets());
+    dlg.show();
+    dlg.activateWindow();
+    type(dlg.fields()->widthEdit(), QStringLiteral("16000"));
+    type(dlg.fields()->heightEdit(), QStringLiteral("16000"));
+    EXPECT_FALSE(dlg.okButton()->isEnabled());
+    EXPECT_TRUE(dlg.tip()->text().startsWith(QStringLiteral("This size needs about 3.2 GB of memory."))) << dlg.tip()->text().toStdString();
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(test::saveScreenshot(test::grabWithTip(dlg, *dlg.tip()), QStringLiteral("new-canvas-too-much-memory")));
+    type(dlg.fields()->widthEdit(), QStringLiteral("99999"));
+    EXPECT_EQ(dlg.tip()->text(), QStringLiteral("Canvases are at most 16384 × 16384 pixels.")) << "the limit's text alone";
+    type(dlg.fields()->widthEdit(), QStringLiteral("1000"));
+    type(dlg.fields()->heightEdit(), QStringLiteral("1000"));
+    EXPECT_TRUE(dlg.okButton()->isEnabled());
+    EXPECT_EQ(dlg.tip()->text(), QString());
+    stroke_memory::setPolicy({});
+}
+
+// A preset can't be made larger than a canvas can be, as before, and says why the same way.
+TEST(PresetDialogs, TooLargeAPresetGreysOk) {
+    CanvasPreset start;
+    start.name = QStringLiteral("Poster");
+    start.width = 210;
+    start.height = 297;
+    start.sizeUnit = SizeUnit::Inches;
+    start.resolution = 300;
+    PresetEditDialog dlg(start);
+    EXPECT_FALSE(dlg.okButton()->isEnabled()) << "63000 pixels wide";
+    EXPECT_EQ(dlg.tip()->text(), QStringLiteral("Canvases are at most 16384 × 16384 pixels."));
+    type(dlg.fields()->resolutionEdit(), QStringLiteral("50"));
+    EXPECT_TRUE(dlg.okButton()->isEnabled());
+    EXPECT_EQ(dlg.tip()->text(), QString());
+    dlg.nameEdit()->clear();
+    EXPECT_FALSE(dlg.okButton()->isEnabled()) << "it still needs a name";
+    EXPECT_EQ(dlg.tip()->text(), QString());
 }
 
 TEST(PresetDialogs, RegisterNeedsAName) {
@@ -807,11 +868,42 @@ TEST(JpegQualityDialogTest, QuickChangesGiveOneResult) {
 // The real boxes, which ScriptedFiles answers itself.
 class ShownBoxes : public FileController {
 public:
+    using FileController::askLostStyles;
     using FileController::askScaleDown;
     using FileController::FileController;
     using FileController::showError;
     using FileController::showNotes;
 };
+
+// The question's words, and which button writes the file; Cancel is the one Enter presses.
+TEST_F(FileUiTest, LostStylesQuestion) {
+    test::applyTheme();
+    ShownBoxes shown(&tabs, FormatRegistry::instance(), nullptr);
+    QString text, title;
+    const auto answer = [&](const QString& button) {
+        QTimer::singleShot(0, [&, button] {
+            auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(box);
+            text = box->text();
+            title = box->windowTitle();
+            EXPECT_EQ(box->defaultButton(), box->button(QMessageBox::Cancel));
+            EXPECT_EQ(box->buttons().size(), 2);
+            EXPECT_TRUE(test::saveScreenshot(box->grab(), QStringLiteral("lost_styles_question")));
+            for (QAbstractButton* b : box->buttons())
+                if (b->text().remove(QLatin1Char('&')) == button)
+                    return b->click();
+            ADD_FAILURE() << "no button " << qPrintable(button);
+            box->reject();
+        });
+        return shown.askLostStyles(QStringLiteral("Save"), QStringLiteral("name.psd"),
+                                   {QStringLiteral("Sky"), QStringLiteral("Character")});
+    };
+    EXPECT_FALSE(answer(QStringLiteral("Cancel")));
+    EXPECT_TRUE(answer(QStringLiteral("Save Without Styles")));
+    EXPECT_EQ(title, QStringLiteral("Save"));
+    EXPECT_EQ(text, QStringLiteral("“name.psd” can't keep layer styles. Its layers will be saved without them:\n\nSky\nCharacter\n\n"
+                                   "To keep how they look, use Rasterize on them first. A .doodle file keeps them."));
+}
 
 // Text taken from a file or a plugin (a file's notes, an error or a question naming the file, a plugin's path) is shown as the
 // characters it holds: markup in it, which a box would otherwise draw as formatting, a picture or a link, shows as written.
@@ -1050,6 +1142,47 @@ TEST_F(FileUiTest, PsdAsksBeforeCropping) {
     EXPECT_EQ(files->cutAsked.size(), 3) << "a .doodle file keeps all of it";
 }
 
+// A PSD's layers have no styles: saving or exporting one asks first, naming every layer that has any, hidden or in a folder too. A .doodle
+// file keeps them and a flat picture shows them, so neither asks.
+TEST_F(FileUiTest, PsdAsksBeforeLosingStyles) {
+    Document* d = paintedDocument();
+    LayerStyles off, on;
+    off.stroke.size = 9;
+    on.stroke.on = true;
+    const auto add = [&](const QString& name, const LayerStyles& styles, bool visible) {
+        const LayerId id = d->addLayer().value();
+        LayerProps p = d->layer(id)->props;
+        p.name = name;
+        p.styles = styles;
+        p.visible = visible;
+        ASSERT_TRUE(d->setLayerProps(id, p).ok());
+    };
+    add(QStringLiteral("Character"), on, false);
+    add(QStringLiteral("Tried"), off, true);
+    add(QStringLiteral("Sky"), on, true);
+
+    files->saveAnswer = path("name.psd");
+    EXPECT_FALSE(files->saveAs(d));
+    EXPECT_EQ(files->stylesAsked, QStringList{QStringLiteral("name.psd: Sky,Character")});
+    EXPECT_FALSE(QFile::exists(path("name.psd"))) << "cancelled, nothing is written";
+    EXPECT_TRUE(d->isModified());
+
+    files->stylesAnswer = true;
+    EXPECT_TRUE(files->saveAs(d));
+    EXPECT_TRUE(io::loadFile(path("name.psd")).ok());
+    EXPECT_TRUE(files->save(d));
+    files->exportAnswer = path("export.psd");
+    EXPECT_TRUE(files->exportAs(d, *FormatRegistry::instance().byId(QStringLiteral("psd"))));
+    EXPECT_EQ(files->stylesAsked.size(), 4) << "each time, as each file is without them";
+    EXPECT_TRUE(d->currentLayer()->props.styles.shows()) << "the canvas keeps them";
+
+    files->exportAnswer = path("flat.png");
+    EXPECT_TRUE(files->exportAs(d, *FormatRegistry::instance().byId(QStringLiteral("png"))));
+    files->saveAnswer = path("name.doodle");
+    EXPECT_TRUE(files->saveAs(d));
+    EXPECT_EQ(files->stylesAsked.size(), 4);
+}
+
 TEST_F(FileUiTest, SaveAsPicksTheFormat) {
     const FormatRegistry& r = FormatRegistry::instance();
     EXPECT_EQ(FileController::resolveSaveTarget(r, QStringLiteral("/a/b.PNG"), r.byId(QStringLiteral("doodle"))).second,
@@ -1094,6 +1227,21 @@ TEST_F(FileUiTest, PictureOptionsAskedOnce) {
     EXPECT_FALSE(QFile::exists(path("other.jpg")));
     EXPECT_EQ(d->filePath(), path("shot.jpg"));
 }
+
+#ifdef Q_OS_WIN
+// Windows takes a path in any letter case for the same file: opened twice, the two tabs would save over each other.
+TEST_F(FileUiTest, OtherLetterCaseIsTheSameFile) {
+    const Document saved(QSize(8, 8), Qt::white);
+    ASSERT_TRUE(
+        io::saveFile(saved.content(), path("picture.doodle"), *FormatRegistry::instance().byId(QStringLiteral("doodle"))).ok());
+    ASSERT_TRUE(files->openFile(path("picture.doodle")));
+    ASSERT_TRUE(files->openFile(path("PICTURE.doodle")));
+    EXPECT_EQ(tabs.count(), 1);
+    ASSERT_TRUE(tabs.requestCloseTab(0));
+    ASSERT_TRUE(files->openFile(path("PICTURE.doodle")));
+    EXPECT_EQ(files->recentFiles().filter(QStringLiteral("picture.doodle"), Qt::CaseInsensitive).size(), 1);
+}
+#endif
 
 TEST_F(FileUiTest, OpenedPictureIsUnsaved) {
     const QImage img = solid(QSize(40, 30), QColor(30, 60, 90));
@@ -1323,6 +1471,20 @@ TEST_F(FileUiTest, NotesOfAnImportAreShown) {
     EXPECT_EQ(doc()->layers().layerCount(), 2);
 }
 
+// An older file with a hidden track's layer on the canvas (test_older_files.cpp) says once where the layer went, and, saved, no more.
+TEST_F(FileUiTest, OpenTellsOfHiddenLayer) {
+    const QString older = path("older.doodle");
+    ASSERT_TRUE(QFile::copy(QStringLiteral(DOODLEBOLD_FIXTURE_DIR "/older-doodle/0.1.52/hidden-layer.doodle"), older));
+    ASSERT_TRUE(files->openFile(older));
+    ASSERT_EQ(files->notes.size(), 1);
+    EXPECT_TRUE(files->notes[0].contains(QStringLiteral("“Track 2” was hidden"))) << qPrintable(files->notes[0]);
+    files->saveAnswer = path("saved.doodle");
+    ASSERT_TRUE(files->saveAs(doc()));
+    ASSERT_TRUE(QFile::copy(path("saved.doodle"), path("again.doodle")));  // under another name: the saved one is open
+    ASSERT_TRUE(files->openFile(path("again.doodle")));
+    EXPECT_EQ(files->notes.size(), 1);
+}
+
 TEST_F(FileUiTest, RecentFilesNewestFirst) {
     EXPECT_TRUE(files->recentFiles().isEmpty());
     for (int i = 0; i < FileController::kMaxRecent + 3; ++i) {
@@ -1435,6 +1597,24 @@ TEST_F(FileMenuTest, DroppedFilesOpen) {
     other.setAccepted(false);
     QCoreApplication::sendEvent(window.get(), &other);
     EXPECT_FALSE(other.isAccepted());
+}
+
+// Dragged with Shift held, a file is offered to be moved. Told that it was, Windows' Explorer deletes it, though it was only read.
+TEST_F(FileMenuTest, DroppedFilesAreNeverMoved) {
+    ASSERT_TRUE(solid(QSize(24, 16), Qt::blue).save(dir.filePath(QStringLiteral("dropped.png"))));
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(dir.filePath(QStringLiteral("dropped.png")))});
+    const Qt::DropActions offered = Qt::CopyAction | Qt::MoveAction | Qt::LinkAction;
+    QDragEnterEvent enter(QPoint(10, 10), offered, &mime, Qt::LeftButton, Qt::ShiftModifier);
+    enter.setDropAction(Qt::MoveAction);
+    QCoreApplication::sendEvent(window.get(), &enter);
+    EXPECT_TRUE(enter.isAccepted());
+    EXPECT_EQ(enter.dropAction(), Qt::CopyAction);
+    QDropEvent drop(QPointF(10, 10), offered, &mime, Qt::LeftButton, Qt::ShiftModifier);
+    drop.setDropAction(Qt::MoveAction);
+    QCoreApplication::sendEvent(window.get(), &drop);
+    EXPECT_TRUE(drop.isAccepted());
+    EXPECT_EQ(drop.dropAction(), Qt::CopyAction);
 }
 
 TEST_F(FileMenuTest, OpenRecentListsTheLatestFiles) {

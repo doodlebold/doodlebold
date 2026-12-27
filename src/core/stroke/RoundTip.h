@@ -79,6 +79,8 @@ struct RoundTip {
     double pictureFullAt = 1.0;  // see StampTip
     std::shared_ptr<const class PaperGrain> paperPerStamp{};  // see StampTip
     bool coatBuildsThroughPaper = false;  // see StampTip
+    std::shared_ptr<const class PaperGrain> blotPaper{};  // see StampTip
+    float blotLeastShare = 0.0f;  // see StampTip
     std::shared_ptr<const Bristles> bristles{};  // see StampTip
     double bristleSpread = 0.0;
     double hairRadius = 0.0;  // see StampTip
@@ -116,6 +118,8 @@ public:
     TilePtr paintedTile(TileCoord coord) const;
     // And its outline at each pixel there (DabPainter::outline), or null.
     std::function<bool(float*)> paintedOutline(TileCoord coord) const;
+    // And how often the stroke has gone over them (DabPainter::passes), or null.
+    std::function<void(int, int, TilePasses&)> paintedPasses(TileCoord coord) const;
     void begin(const InputSample& first, StrokeBuffer& buffer) override;
     void add(const InputSample& sample, StrokeBuffer& buffer) override;
     // The same as adding them one at a time, in fewer goes for the workers.

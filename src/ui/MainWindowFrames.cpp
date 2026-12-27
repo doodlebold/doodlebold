@@ -6,6 +6,7 @@
 #include "ui/MainWindow.h"
 
 #include "core/animation/AnimationOps.h"
+#include "core/animation/Composites.h"
 #include "core/document/Document.h"
 #include "core/document/LayerOps.h"
 #include "core/document/TransformEdits.h"
@@ -51,9 +52,9 @@ constexpr const char* kCanvasWide[] = {"canvas.size",  "canvas.imageSize", "canv
                                        "canvas.flipV", "canvas.rotateCCW", "canvas.rotateCW"};
 // Frames' commands greyed while several frames are selected: each makes, copies, removes, paints or transforms one layer of the
 // frame on the canvas (decided 2026-12-14).
-constexpr const char* kOneLayerCommands[] = {"layer.newNormal",    "layer.newFolder", "layer.copy", "layer.delete",
-                                             "layer.copyMask",     "layer.pasteMask", "layer.fill", "layer.rasterize",
-                                             "layer.transferDown", "layer.transform"};
+constexpr const char* kOneLayerCommands[] = {
+    "layer.newNormal",   "layer.newFolder", "layer.copy",      "layer.delete", "layer.styles",    "layer.copyStyles",   "layer.pasteStyles",
+    "layer.clearStyles", "layer.copyMask",  "layer.pasteMask", "layer.fill",   "layer.rasterize", "layer.transferDown", "layer.transform"};
 const QString kBulkChange = QStringLiteral("layer.bulkChange");
 // Edit's commands greyed while several frames are selected: each needs the selection drawn on one frame (decided 2026-12-15).
 constexpr const char* kOneFrameEditCommands[] = {"edit.copyBounds", "edit.pasteKeep"};
@@ -201,6 +202,7 @@ void MainWindow::updateFrameMenus() {
     const bool several = selected > 1;
     if (m_layers)
         m_layers->setFramesSelected(several);
+    greyLayersOnBlock();
     // What is greyed, every time: updateCommandStates has just set every command's state.
     QMenu* layer = topMenu(QStringLiteral("Layer"));
     QMenu* selection = topMenu(QStringLiteral("Selection"));
@@ -228,8 +230,9 @@ void MainWindow::updateFrameMenus() {
         if (several)
             forEachCommand(selection, [](QAction* a) { a->setEnabled(false); });
     }
-    // The texts only when the counts change: this runs at every undo step.
-    const std::pair<int, int> counts{d && d->animation().isAnimation() ? everyFrameCount(d->animation()) : 0, several ? selected : 0};
+    // The texts only when the counts change: this runs at every undo step. Blocks among them are passed by, and not counted.
+    const int changed = several && d ? static_cast<int>(animation_ops::ordinaryFrames(d->animation(), selectedCells()).size()) : 0;
+    const std::pair<int, int> counts{d && d->animation().isAnimation() ? everyFrameCount(d->animation()) : 0, changed};
     if (m_menuNotes == counts)
         return;
     m_menuNotes = counts;
@@ -241,7 +244,7 @@ void MainWindow::updateFrameMenus() {
                 counts.first > 0 ? showNote(a, note) : showKeys(a);
         });
     }
-    const QString note = tr("Changes %1 selected frames").arg(locale.toString(selected));
+    const QString note = tr("Changes %1 selected frames").arg(locale.toString(changed));
     if (layer) {
         layer->menuAction()->setText(several ? tr("Frames") : tr("Layer"));
         forEachCommand(layer, [&](QAction* a) {
@@ -253,6 +256,14 @@ void MainWindow::updateFrameMenus() {
     }
     if (QMenu* effects = topMenu(QStringLiteral("Effects")))
         forEachCommand(effects, [&](QAction* a) { several ? showNote(a, note) : showKeys(a); });
+}
+
+void MainWindow::greyLayersOnBlock() {
+    const Document* d = m_tabs->currentDocument();
+    if (!m_layers || (d && d->isPlaying()))
+        return;
+    const AnimationTrack* track = d ? d->animation().track() : nullptr;
+    m_layers->setOnBlock(track && track->onBlock());
 }
 
 // The Layer menu's entry it closed on, while that click's events are handled: it is the one that entry's command runs from.
@@ -314,11 +325,18 @@ bool MainWindow::runOnSelectedFrames(const QString& id) {
         return false;  // the Delete key: it deletes the selected frames, as ever
     // A transform in progress is kept first, as Layer's flips and turns keep it.
     const auto commitTransform = [this] { withCanvas([](CanvasView* c) { c->commitTransform(); }); };
-    const std::vector<FrameCell> frames = selectedCells();
+    const std::vector<FrameCell> frames = animation_ops::ordinaryFrames(d->animation(), selectedCells());  // blocks are passed by
+    const auto onlyBlocks = [this, &frames] {
+        if (frames.empty())
+            showRefusal(EditError::InComposite);
+        return frames.empty();
+    };
     const int count = static_cast<int>(frames.size());
     const QString name = commandName(action);
     const QString doing = tr("Changing %1 selected frames");
     if (id == QLatin1String("layer.erase")) {
+        if (onlyBlocks())
+            return true;
         commitTransform();
         if (confirmOnFrames(name, frames, {}, {}, true))
             report(withFrameProgress(this, name, tr("Clearing %1 selected frames"), count,
@@ -326,6 +344,8 @@ bool MainWindow::runOnSelectedFrames(const QString& id) {
         return true;
     }
     if (listed(id, kWholeFrameCommands)) {
+        if (onlyBlocks())
+            return true;
         commitTransform();
         const bool flatten = id == QLatin1String("layer.flatten");
         const auto whole = [flatten](DocumentState& t) -> EditResult<> {
@@ -358,6 +378,8 @@ bool MainWindow::runOnSelectedFrames(const QString& id) {
     } else {
         return false;
     }
+    if (onlyBlocks())
+        return true;
     commitTransform();
     const LayerNode* current = d->currentLayer();
     if (!current)
@@ -427,6 +449,10 @@ void MainWindow::showBulkChange() {
     Document* d = m_tabs->currentDocument();
     if (!d || !severalFramesSelected())
         return;
+    if (animation_ops::ordinaryFrames(d->animation(), selectedCells()).empty()) {
+        showRefusal(EditError::InComposite);
+        return;
+    }
     BulkChangeDialog dialog(bulkLayersOf(d->state(), selectedCells()), m_tools->color(), this);
     dialog.exec();  // its changes are still to come
 }

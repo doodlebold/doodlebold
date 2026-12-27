@@ -93,26 +93,9 @@ Premultiplied DabPainter::shown(const Premultiplied& under, const Premultiplied&
 }
 
 DabPainter::Reach::Reach(bool underAsPixels, bool usesShape, bool usesPassed, const Tile* tileBefore, bool underStaysEmpty, int gridSpacing,
-                         int markerSpacing, bool usesWhole)
-    : keepsUnderAsPixels(underAsPixels), before(tileBefore), gridCell(gridSpacing), markerCell(markerSpacing) {
-    if (markerSpacing > 0) {
-        const std::size_t points =
-            static_cast<std::size_t>(Tile::kSize / markerSpacing) * static_cast<std::size_t>(Tile::kSize / markerSpacing);
-        pointValue.assign(points, 0.0f);
-        pointShape.assign(points, 0.0f);
-        pointHeld.assign(points, 0.0f);
-        pointPaint.assign(points, Premultiplied{});
-        middleValue.assign(points, 0.0f);
-        middleShape.assign(points, 0.0f);
-        middleHeld.assign(points, 0.0f);
-        middlePaint.assign(points, Premultiplied{});
-        fineCells.resize(points);
-        markerLaidDab.assign(points, 0);
-        beforeValue.assign(points, 0.0f);
-        beforeShape.assign(points, 0.0f);
-        beforeHeld.assign(points, 0.0f);
-        beforePaint.assign(points, Premultiplied{});
-    } else if (gridSpacing > 0) {
+                         bool usesWhole)
+    : keepsUnderAsPixels(underAsPixels), before(tileBefore), gridCell(gridSpacing) {
+    if (gridSpacing > 0) {
         const std::size_t points =
             static_cast<std::size_t>(Tile::kSize / gridSpacing) * static_cast<std::size_t>(Tile::kSize / gridSpacing);
         gridValue.assign(points, 0.0f);
@@ -131,7 +114,7 @@ DabPainter::Reach::Reach(bool underAsPixels, bool usesShape, bool usesPassed, co
         held.own();
         paint.own();
     }
-    if (usesShape && markerSpacing == 0)
+    if (usesShape)
         shape.own();
     if (usesPassed)
         passed.own();
@@ -143,7 +126,7 @@ DabPainter::Reach::Reach(bool underAsPixels, bool usesShape, bool usesPassed, co
         under.own();
         // On a grid wider than a pixel what's under is kept from the start, the layer as it was, so nothing has to note when a pixel is
         // first reached: until it melts it's what a first visit would keep.
-        if ((gridSpacing > 1 || markerSpacing > 0) && tileBefore)
+        if (gridSpacing > 1 && tileBefore)
             for (std::size_t i = 0; i < static_cast<std::size_t>(Tile::kSize) * Tile::kSize; ++i)
                 under[i] = readPixel(tileBefore->px.data() + i * 4);
     }
@@ -451,9 +434,9 @@ Premultiplied DabPainter::underAt(const Tile* tile, const Reach* reach, int tx, 
     const std::size_t index = static_cast<std::size_t>(indexIn(TileCoord{tx, ty}, x, y));
     // On a coarser grid the record holds what's under from the start, its own or the shared empty one: never the tile, which has the
     // stroke's paint.
-    const bool kept = reach && (reach->gridCell > 1 || reach->markerCell > 0 ? true
-                                : reach->gridCell == 1                       ? reach->gridValue[index] > 0.0f
-                                                                             : reach->value[index] > 0.0f);
+    const bool kept = reach && (reach->gridCell > 1    ? true
+                                : reach->gridCell == 1 ? reach->gridValue[index] > 0.0f
+                                                       : reach->value[index] > 0.0f);
     if (kept)
         return reach->under[index];
     return tile ? readPixel(tile->at(x - tx * Tile::kSize, y - ty * Tile::kSize)) : Premultiplied{};

@@ -1,3 +1,4 @@
+#include "CanvasFrames.h"
 #include "core/document/Document.h"
 #include "core/document/TransformSession.h"
 #include "core/input/TabletStats.h"
@@ -639,7 +640,7 @@ TEST_F(CanvasToolsTest, AltClickSetsCloneSource) {
 TEST_F(CanvasToolsTest, CloneStampNeedsASource) {
     SignalCounter refused(&r.canvas, &CanvasView::paintRefused);
     QString why;
-    QObject::connect(&r.canvas, &CanvasView::paintRefused, [&why](const QString& text) { why = text; });
+    QObject::connect(&r.canvas, &CanvasView::paintRefused, [&why](EditError error) { why = describe(error); });
     r.paint(QRect(10, 10, 30, 30), QColor(10, 200, 30));
     ASSERT_TRUE(r.doc.addLayer());
     ASSERT_TRUE(r.tools.selectToolOfType(ToolType::Clone));
@@ -1136,6 +1137,16 @@ TEST(TransformBoxTest, WarpBoxShowsItsGrid) {
         line = line || isWarpLine(boxPixel(img, onLine, QPointF(d, 0)));
     EXPECT_TRUE(line);
     EXPECT_TRUE(test::saveScreenshot(QPixmap::fromImage(img), QStringLiteral("transform_box_warp")));
+}
+
+// A diagonal from the box's top-left corner to its bottom-right one, in Deform alone.
+TEST(TransformBoxTest, DeformShowsADiagonal) {
+    const QPointF onDiagonal(75, 55), onTheOther(85, 55);  // off the lines of the grid, every 10 px
+    for (const TransformMode mode : {TransformMode::Deform, TransformMode::Resize}) {
+        const QImage img = drawnBox(mode).image;
+        EXPECT_EQ(isWarpLine(boxPixel(img, onDiagonal)), mode == TransformMode::Deform);
+        EXPECT_FALSE(isWarpLine(boxPixel(img, onTheOther)));
+    }
 }
 
 // The warp lines follow the picture's mapping: with the box narrowed at the top, its middle crossing is where the picture's
@@ -1918,6 +1929,52 @@ TEST_F(CanvasToolsTest, TransformRefusesEmptyOrLocked) {
     EXPECT_EQ(messages.count(), 2);
 }
 
+// A selection over none of the layer's pixels: Transform refuses it, as Move does, where it opened on the empty selection's box.
+TEST_F(CanvasToolsTest, TransformRefusesEmptyPick) {
+    r.paint(QRect(100, 60, 40, 40), Qt::red);
+    r.use(FixedTool::Marquee);
+    r.marquee({10, 10}, {29, 29});
+    QStringList said;
+    QObject::connect(&r.canvas, &CanvasView::message, &r.canvas, [&said](const QString& text) { said << text; });
+    EXPECT_FALSE(r.canvas.beginTransform());
+    EXPECT_EQ(r.canvas.transformSession(), nullptr);
+    EXPECT_EQ(said, QStringList{QStringLiteral("There are no pixels in the selection to transform")});
+    r.marquee({90, 50}, {119, 79});
+    EXPECT_TRUE(r.canvas.beginTransform()) << "with some of its pixels in the selection it opens";
+}
+
+// Ctrl+T on a folder: the canvas opens it, a drag inside the box slides the layers in it, and Enter applies that as one undo step.
+TEST_F(CanvasToolsTest, TransformTakesAFolder) {
+    r.paint(QRect(100, 60, 40, 40), Qt::red);
+    const LayerId layer = r.doc.currentLayerId();
+    const LayerId folder = r.doc.addFolder().value();
+    ASSERT_TRUE(r.doc.moveLayer(layer, folder, 0));
+    r.doc.setCurrentLayer(folder);
+    const int before = r.steps();
+    ASSERT_TRUE(r.canvas.beginTransform(TransformMode::Resize));
+    r.drag({110, 70}, {130, 80});
+    r.key(Qt::Key_Return);
+    EXPECT_FALSE(r.canvas.hasTransform());
+    EXPECT_EQ(r.doc.layer(layer)->pixels.contentBounds(true), QRect(120, 70, 40, 40));
+    EXPECT_EQ(r.steps(), before + 1);
+}
+
+// The canvas says why, in the wording asked for on 2026-12-21.
+TEST_F(CanvasToolsTest, HiddenInFolderIsSaid) {
+    r.paint(QRect(100, 60, 40, 40), Qt::red);
+    const LayerId layer = r.doc.currentLayerId();
+    const LayerId folder = r.doc.addFolder().value();
+    ASSERT_TRUE(r.doc.moveLayer(layer, folder, 0));
+    LayerProps props = r.doc.layer(layer)->props;
+    props.visible = false;
+    ASSERT_TRUE(r.doc.setLayerProps(layer, props));
+    r.doc.setCurrentLayer(folder);
+    QStringList said;
+    QObject::connect(&r.canvas, &CanvasView::message, &r.canvas, [&said](const QString& text) { said << text; });
+    EXPECT_FALSE(r.canvas.beginTransform());
+    EXPECT_EQ(said, QStringList{QStringLiteral("You cannot transform a hidden layer. This folder contains at least one hidden layer.")});
+}
+
 TEST_F(CanvasToolsTest, DocChangeDropsTransform) {
     r.paint(QRect(100, 60, 40, 40), Qt::red);
     ASSERT_TRUE(r.canvas.beginTransform(TransformMode::Resize));
@@ -1966,7 +2023,8 @@ TEST_F(CanvasToolsTest, HandleDragUsesGpuPreview) {
 // the drag ends (the box drawn over both alike), Bicubic in every quality. Measured on Mesa: within 12 levels but at 6 pixels, up
 // to 54 at the blue square's hard edge where the drag shrinks the picture, as for a shrunk quad: a mipmap level stands in for part
 // of the kernel's widening.
-TEST_F(CanvasToolsTest, WarpDragDrawsOnTheGpu) {
+TEST_F(CanvasToolsTest, WarpDragDrawsOnGl) {
+    DOODLEBOLD_NEEDS_OPENGL();
     constexpr int kNearLevels = 12;  // of 255, what nearly every pixel keeps within
     constexpr int kMostPastNear = 20;  // pixels past it, at hard edges where the picture shrinks
     constexpr int kMostLevels = 64;  // and the most there, with room over Mesa's for another renderer's rounding
@@ -1980,8 +2038,7 @@ TEST_F(CanvasToolsTest, WarpDragDrawsOnTheGpu) {
     shown.start();
     while (!r.canvas.isValid() && shown.elapsed() < 5000)
         QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
-    if (!r.canvas.isValid() || r.canvas.grabFramebuffer().isNull())
-        GTEST_SKIP() << "no OpenGL on this platform";
+    ASSERT_TRUE(r.canvas.isValid());
     ASSERT_TRUE(r.canvas.beginTransform(TransformMode::Warp));
     TransformSession* s = r.canvas.transformSession();
     ASSERT_TRUE(s && s->warping() && s->gpuPreview());

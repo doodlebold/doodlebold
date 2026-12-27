@@ -208,6 +208,8 @@ public:
 
     int rebuilds() const { return m_rebuilds; }
     int partialUpdates() const { return m_partials; }
+    // Whether a change is still to be shown: without one, no update comes until the canvas changes again.
+    bool isWaiting() const { return !m_dirty.isNull() || m_timer.isActive() || m_catchUp.isActive(); }
 
 protected:
     void paintEvent(QPaintEvent*) override {
@@ -289,7 +291,7 @@ private:
     }
 
     int levelFor(const QSize& size) const {
-        return canvasPictureLevel(m_doc->size(), std::max(size.width(), size.height()), kSamplesPerPreviewPixel);
+        return canvasPictureLevel(*m_doc, std::max(size.width(), size.height()), kSamplesPerPreviewPixel);
     }
 
     void rebuild(const QSize& size) {
@@ -489,6 +491,10 @@ int NavigatorPanel::previewRebuilds() const {
 
 int NavigatorPanel::previewPartialUpdates() const {
     return m_preview->partialUpdates();
+}
+
+bool NavigatorPanel::previewIsWaiting() const {
+    return m_preview->isWaiting();
 }
 
 QPointF NavigatorPanel::canvasCentre() const {

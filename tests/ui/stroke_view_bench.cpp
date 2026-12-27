@@ -500,7 +500,7 @@ void playStroke(CanvasView& canvas, const RecordedStroke& stroke) {
     // the window, which finishes the stroke at once, the rest of its painting in one go.
     // A selection pen's stroke finishes on its own, the document painting until then.
     constexpr qint64 kLongestFinishMs = 20000;
-    while ((canvas.strokeFinishing() || canvas.document()->isPainting()) && lift.elapsed() < kLongestFinishMs)
+    while ((canvas.isStrokeFinishing() || canvas.document()->isPainting()) && lift.elapsed() < kLongestFinishMs)
         QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
     std::printf("done %lld ms after the lift\n", static_cast<long long>(lift.elapsed()));
     waitUntil(clock, clock.elapsed() + 100);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/animation/AnimationOps.h"
+#include "core/animation/Composites.h"
 #include "core/document/DocumentContent.h"
 #include "core/document/DocumentState.h"
 #include "core/document/EditError.h"
@@ -81,7 +82,7 @@ public:
     QSize size() const { return m_state.layers.size(); }
     QRect rect() const { return QRect(QPoint(0, 0), size()); }
     const CanvasBackground& background() const { return m_state.background; }
-    double resolution() const { return m_resolution; }
+    double resolution() const { return m_state.resolution; }
     EditResult<> setBackground(const CanvasBackground& background);
 
     const LayerStack& layers() const { return m_state.layers; }
@@ -100,7 +101,7 @@ public:
     bool maskTarget() const { return m_state.maskTarget; }
     void setMaskTarget(bool mask);
 
-    const QImage& projection() { return m_projection.image(m_state.layers); }
+    const QImage& projection() { return m_projection.image(shownLayers()); }
     // What the canvas shows: the projection, or with an animation's onion skins under the current frame's own layers, a second
     // composite with them in; or a scrub's previews (scrubTo). Only for showing: picking a colour or anything a tool reads uses projection().
     // A valid `area` brings only its tiles up to date (Projection::image).
@@ -108,12 +109,12 @@ public:
     // The tree the canvas shows, and its composite, without a scrub's previews: the layers, with the onion skins and the faded
     // tracks while there are any (animation_ops::displayStack). A Transform or Move session composites its own copy of the tree,
     // so its preview keeps them (TransformSession). underlayKey() changes whenever the onion skins or a track's opacity do.
-    LayerStack displayLayers() const { return animation_ops::displayStack(m_state, m_onions); }
+    LayerStack displayLayers() const;
     const QImage& layersDisplayImage(const QRect& area = QRect());
     quint64 underlayKey() const { return m_underlayKey; }
     // The display for a view zoomed out by 2^level, when nothing underlays the layers (Projection::reducedImage).
     const QImage& reducedDisplayImage(int level, const QRect& area = QRect()) {
-        return m_projection.reducedImage(m_state.layers, level, area);
+        return m_projection.reducedImage(shownLayers(), level, area);
     }
     // A running stroke's picture of its layer at a zoomed-out view's scale (Projection::setStrokeBlocks), shown over `area`
     // while the layer waits for the stroke's end; cleared when it ends.
@@ -165,6 +166,8 @@ public:
     static constexpr int kStrokeFrameMs = 100;
     void captureStrokeFrame();
     void dropStrokeFrames();
+    // While a stroke's layer shows something other than its paint, no frame of it is recorded.
+    void holdStrokeFrames(bool held) { m_strokeFramesHeld = held; }
 
     // The animation (AnimationOps.h). Tracks, frames, holds and sound clips are undo steps; moving
     // the playhead, choosing a track and the timeline's view (onion skins) are not. The frame methods act on the current track.
@@ -194,11 +197,38 @@ public:
     // `count` empty frames after the current one, as many New Frames, in one undo step; the last of them is the current frame.
     EditResult<int> addFrames(int count);
     EditResult<int> duplicateFrames(const std::vector<int>& frames);
+    EditResult<> repeatFrames(const std::vector<animation_ops::FrameCell>& cells, int times);
     EditResult<> deleteFrames(const std::vector<int>& frames);
     // Ctrl+C and Ctrl+V in the timeline (animation_ops::copiedFrames, pasteFrames): copying is no undo step, pasting is one.
-    animation_ops::CopiedFrames copyFrames(const std::vector<int>& frames) const { return animation_ops::copiedFrames(m_state, frames); }
+    // Blocks pasted in the canvas they were copied from go on playing its composites; in another, those are pasted with them.
+    animation_ops::CopiedFrames copyFrames(const std::vector<int>& frames) const;
     EditResult<int> pasteFrames(const animation_ops::CopiedFrames& frames, int after);
     EditResult<> keepOnlyCurrentFrame();
+
+    // Composites (Composites.h). Opening and closing one are no undo steps; undo and redo go back to the timeline, or the composite,
+    // an edit was made in. Every frame, track and layer command works on the one that is open.
+    // Whether painting on the layer would be painting on a block: on a copy of its composite's layers, or with the current track on
+    // one that shows no layer there.
+    bool onBlock(LayerId id) const;
+    int openCompositeId() const { return m_state.animation.openComposite(); }  // 0: none
+    EditResult<> openComposite(int id, int beat = 0);
+    EditResult<> closeComposite();
+    EditResult<int> makeComposite(const std::vector<animation_ops::FrameCell>& cells, const QString& name = {});
+    EditResult<int> newComposite();
+    EditResult<int> placeComposite(int id, int track, int at);
+    // Several, one after another from there, in one undo step (animation_ops::placeComposites). Copied ones, on a track: the canvas's
+    // own when they are from it and still there, else pasted into it first.
+    EditResult<int> placeComposites(const std::vector<int>& ids, int track, int at);
+    EditResult<int> pasteCompositesAt(const animation_ops::CopiedComposites& copied, int track, int at);
+    EditResult<> repeatComposite(int track, int block, int times);
+    EditResult<> breakApart(int track, int block);
+    EditResult<> renameComposite(int id, const QString& name);
+    EditResult<> labelComposites(const std::vector<int>& ids, int label);
+    EditResult<> colourComposites(const std::vector<int>& ids, QRgb colour);
+    EditResult<> deleteComposites(const std::vector<int>& ids);
+    EditResult<std::vector<int>> duplicateComposites(const std::vector<int>& ids);
+    animation_ops::CopiedComposites copyComposites(const std::vector<int>& ids) const;
+    EditResult<std::vector<int>> pasteComposites(const animation_ops::CopiedComposites& copied);
     EditResult<> changeHold(const std::vector<int>& frames, int delta);
     // Consecutive calls with the same non-zero mergeKey are one undo step (dragging a frame's right edge).
     EditResult<> setFrameHold(int frame, int hold, int mergeKey = 0);
@@ -214,6 +244,7 @@ public:
     EditResult<> deleteTrack(int track);
     EditResult<> deleteTracks(const std::vector<int>& tracks);
     EditResult<> setTrackLabel(int track, int label);
+    EditResult<> setTrackColour(int track, QRgb colour);
     EditResult<> clearTrack(int track);
     EditResult<> renameTrack(int track, const QString& name);
     EditResult<> moveTrack(int track, int to);
@@ -254,10 +285,14 @@ public:
     // What makes that thumbnail, with a copy of the layers it's made of (their tiles shared, not copied), so it can be made on
     // another thread while the document goes on changing: cellThumbnail is cellThumbnailMaker(...)().
     std::function<QImage()> cellThumbnailMaker(int track, int frame, int height) const;
+    // The same of what a composite shows at `beat` of it.
+    std::function<QImage()> compositeThumbnailMaker(const CompositeHandle& composite, int beat, int height) const;
     LayerStack frameStack(int frame) const;
 
     EditResult<LayerId> addLayer();
     EditResult<LayerId> addFolder();
+    // New Layer Folder with several layers chosen, as one undo step (layer_ops::addFolderHolding).
+    EditResult<LayerId> addFolderHolding(const std::vector<LayerId>& ids);
     EditResult<LayerId> duplicateLayer(LayerId id);
     // Duplicate Layer with several layers chosen, as one undo step (layer_ops::duplicateLayers); the copies' ids, bottom to top.
     EditResult<std::vector<LayerId>> duplicateLayers(const std::vector<LayerId>& ids);
@@ -275,9 +310,14 @@ public:
     // Trim Canvas by Selection (the canvas size changes: canvasResized)
     EditResult<> trimCanvas(const FrameProgress& progress = {});
     EditResult<> rotateCanvas(bool clockwise, const FrameProgress& progress = {});  // Rotate Canvas 90deg. CW / CCW (the sides swap)
-    // Canvas Size (`anchor`: the side or corner that stays put) and Image Size, on every animation frame too (LayerOps.h).
-    EditResult<> resizeCanvas(const QSize& size, Qt::Alignment anchor, const FrameProgress& progress = {});
-    EditResult<> scaleImage(const QSize& size, transform::ScaleFilter filter, const FrameProgress& progress = {});
+    // Canvas Size (`anchor`: the side or corner that stays put) and Image Size, on every animation frame too (LayerOps.h). `fits` is
+    // asked just before each frame's layers are changed, those at the playhead last, whether to go on: no stops the edit as Cancel does.
+    using FrameFits = std::function<bool(const DocumentState& frame)>;
+    EditResult<> resizeCanvas(const QSize& size, Qt::Alignment anchor, const FrameProgress& progress = {}, const FrameFits& fits = {});
+    // Image Size also sets the resolution, when given one, in the same undo step. At the size the canvas has it sets only that: no
+    // frame is read and no pixel or tile touched.
+    EditResult<> scaleImage(const QSize& size, transform::ScaleFilter filter, std::optional<double> resolution = {},
+                            const FrameProgress& progress = {}, const FrameFits& fits = {});
     // Frames commands, on several frames of any tracks selected in the timeline (animation_ops::onFrames): one undo step
     // each, which `progress` can stop, as the edits on every frame.
     // Clear: each frame's layers all go, one empty layer left.
@@ -315,6 +355,22 @@ public:
     EditResult<LayerId> addTextLayer(const TextContent& content);
     EditResult<> setText(LayerId id, const TextContent& content, int mergeKey = 0);
     EditResult<> rasterizeLayer(LayerId id);
+    // Paste Layer Styles and Clear Layer Styles, on all of these layers in one undo step (layer_ops::setStyles).
+    EditResult<> pasteLayerStyles(const std::vector<LayerId>& ids, const LayerStylesRef& styles);
+    EditResult<> clearLayerStyles(const std::vector<LayerId>& ids);
+    // The Layer Styles dialog's preview: the canvas shows these layers with the styles changed between `from` and `to`
+    // (layer_ops::giveChangedStyles), and every style using Global Light lit from `light`, until endStylesPreview() or an edit. Only
+    // shown: the layers, a recovery copy, the undo steps and a timelapse keep what was there.
+    void previewLayerStyles(const std::vector<LayerId>& ids, const LayerStyles& from, const LayerStyles& to, int light);
+    void endStylesPreview();
+    // OK in that dialog: these layers' styles and the canvas's Global Light, in every frame, as one undo step.
+    EditResult<> applyLayerStyles(const std::vector<LayerId>& ids, const LayerStyles& from, const LayerStyles& to, int light,
+                                  const FrameProgress& progress = {});
+    // Where the light comes from for every style using Global Light, in every frame (degrees, LayerStyles::kMostAngle).
+    EditResult<> setGlobalLight(int angle, const FrameProgress& progress = {});
+    int globalLight() const { return m_state.globalLight; }
+    // Whether a layer shows a style on the canvas, a previewed one too.
+    bool showsStyles() const { return styles::anyShown(shownLayers().root().children); }
     EditResult<> addLayerMask(LayerId id);
     EditResult<> applyLayerMask(LayerId id);
     EditResult<> deleteLayerMask(LayerId id);
@@ -389,6 +445,8 @@ signals:
     void layersChanged();
     void backgroundChanged();              // the canvas background changed (set, undone or redone); imageChanged follows
     void canvasResized(const QSize& size); // the canvas size changed (Trim, Rotate Canvas, or their undo); imageChanged follows
+    void canvasTurned();  // the whole picture was flipped or rotated, or that was undone or redone; the size may be the same
+    void resolutionChanged();              // Image Size, or its undo
     void selectionChanged(const QRect& area);  // the selection changed; `area` is what a display must redraw
     void layerPixelsChanged(LayerId id);
     void paintingChanged(bool painting);
@@ -422,6 +480,7 @@ private:
     bool inMemoryAt(int beat) const;
     QImage previewPicture(int beat) const;
     void invalidate(const QRect& rect);
+    const LayerStack& shownLayers() const { return m_stylesPreview ? *m_stylesPreview : m_state.layers; }
     void pushUndo(QUndoCommand* command);
     void keepUndoWithinMemory();
     // The undo stack's index after one undo or redo (undo, redo).
@@ -439,8 +498,11 @@ private:
     ClipboardImage withLayer(ClipboardImage picture, const LayerNode& layer, const SelectionMask* area) const;
 
     static int s_untitledCounter;
+    static int s_documentCounter;
+    const int m_serial = ++s_documentCounter;  // which canvas this is, for what is copied from it (copyFrames)
     DocumentState m_state;
-    Projection m_projection;
+    std::optional<LayerStack> m_stylesPreview;  // the layers as shown while the Layer Styles dialog previews (previewLayerStyles)
+    Projection m_projection;  // of shownLayers()
     Projection m_display;                 // with the onion skins and the faded tracks, while there are any
     std::vector<LayerNode> m_onions;
     bool m_fadedTracks = false;           // a shown drawn track below full opacity
@@ -454,13 +516,13 @@ private:
     ViewState m_view;
     QString m_filePath;
     QString m_sourceName;
-    double m_resolution = kDefaultResolution;
     int m_untitledNumber = 0;
     bool m_lostData = false;
     bool m_painting = false;
     std::optional<TiledImage> m_maskPicture;  // while a stroke paints a mask
     DocumentState m_maskBefore;
     std::unique_ptr<TimelapseRecorder> m_recorder;
+    bool m_strokeFramesHeld = false;
     QTimer* m_frameTimer = nullptr;  // ticks every kStrokeFrameMs while a stroke is drawn on a recording canvas
     int m_undoIndex = 0;     // the undo stack's index after the last change, to tell undo from redo
     bool m_pushing = false;  // a command is being pushed: its index change is not an undo or redo

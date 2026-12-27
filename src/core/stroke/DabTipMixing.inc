@@ -359,14 +359,14 @@ Premultiplied DabPainter::markerPaintFor(const Premultiplied& picked, const Dab&
 }
 
 // As the pen eases off, the stroke's own paint takes on what the brush lays sooner: its memory comes down toward fallMemory as fast
-// as pressure falls along the way, all the way at fallRate per pixel. Steady pressure, and jitter that comes to little along the
+// as pressure falls along the way, all the way at kFallRate per pixel. Steady pressure, and jitter that comes to little along the
 // way, keep mixMemory.
 double DabPainter::memoryFor(const Dab& dab) const {
     if (m_mixing.fallMemory < 0.0 || m_lastDabPressure < 0.0)
         return m_mixing.mixMemory;
     const QPointF way = m_stamps[dab.first + dab.count / 2].centre - m_lastDabCentre;
     const double travelled = std::max(maths::hypot(way.x(), way.y()), 1.0);
-    const double falling = std::clamp((m_lastDabPressure - dab.pressure) / travelled / m_mixing.fallRate, 0.0, 1.0);
+    const double falling = std::clamp((m_lastDabPressure - dab.pressure) / travelled / kFallRate, 0.0, 1.0);
     return lerp(m_mixing.mixMemory, m_mixing.fallMemory, falling);
 }
 

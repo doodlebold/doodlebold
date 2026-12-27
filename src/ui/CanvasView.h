@@ -37,6 +37,7 @@
 
 namespace doodlebold {
 
+class QuickShapeEdit;
 class QuickShapePill;
 class QuickShapeTool;
 
@@ -78,9 +79,8 @@ public:
     bool isPainting() const { return m_stroke.isActive(); }
     // Lets a stroke that's still painting after the pen lifted finish now, waiting if need be, before something needs the picture.
     void settleStroke();
-    // Whether a stroke the pen has lifted from is still painting, for the view bench to wait for.
-    bool strokeFinishing() const { return m_stroke.isFinishing(); }
     static void settleAllStrokes();
+    // Whether a stroke the pen has lifted from is still painting.
     bool isStrokeFinishing() const { return m_stroke.isFinishing(); }
     const CloneStamp& cloneStamp() const { return m_stroke.cloneStamp(); }
 
@@ -100,6 +100,7 @@ public:
     bool snapHeldStroke();
     QuickShapeTool* shapeTool() const { return m_shapeTool.get(); }
     QuickShapePill* shapePill() const { return m_shapePill; }
+    bool shapePillShown() const;
     void acceptShape();
     void cancelShape();  // back to the stroke as drawn
     void nudgeLayer(const QPoint& offset);
@@ -145,11 +146,21 @@ public:
     bool brushOutline() const { return m_brushOutline; }
     void setStrokeTiming(bool shown);
     bool strokeTiming() const { return m_strokeTiming; }
-    // A shape that takes longer than this to repaint shows as a plain line while it changes; the brush paints it when it rests.
+    // A shape that takes longer than this to repaint shows by its stroke's look while it changes (StrokeController::showAlong); the
+    // brush paints it when it rests.
     static constexpr qint64 kShapeLiveRepaintMs = 12;
     void setShapeLiveRepaintLimit(qint64 ms) { m_shapeLiveRepaintLimit = ms; }
-    bool isPreviewingShape() const { return m_shapePreviewing; }
+    bool isPreviewingShape() const { return m_stroke.isShownAlong(); }
+    // The stroke is on its way to the shape it snapped to, or to the one just chosen for it.
+    bool isShapeGliding() const { return !m_glideFrom.empty(); }
+    // Tests only: the glide stays this far on its way, in ms, until another begins.
+    void holdGlideAt(qint64 ms) { m_glideHeldAt = ms; }
+    // The line shown while Shift is held, from where the last stroke ended to the pointer, in widget pixels: a tap or click paints it.
+    std::optional<QLineF> shiftLine() const;
     QPolygonF visibleDocumentArea() const;
+    // Said before a change that is slow to draw and followed by more, as the Layer Styles dialog's values are while a slider is dragged:
+    // until the canvas has caught up, a frame brings only the part in view up to date, and catchUpView the rest once the view rests.
+    void showInViewFirst() { m_inViewFirst = true; }
     QPointF zoomAnchor() const;
     QPointF viewCentre() const;
 
@@ -158,7 +169,7 @@ public:
     // texture would.
     struct TexturePart {
         GLuint id = 0;
-        QRect held;   // the canvas pixels the texture holds
+        QRect held;  // the canvas pixels the texture holds
         QRect shown;  // those it draws
         MipmapChain mipmaps;  // null for a texture without mipmaps
         QRegion mipmapsBehind;  // the texture's own pixels uploaded since its mipmaps were last brought up to date over them
@@ -175,15 +186,15 @@ public:
 signals:
     void strokeHasNews();  // from the stroke's own thread
     void viewChanged();
-    void paintRefused(const QString& reason);
+    void paintRefused(doodlebold::EditError reason);
     void strokePainted(const QColor& colour);
     void message(const QString& text);
     void transformChanged();
+    void shapePillShownChanged();
 
 protected:
     void initializeGL() override;
     void paintGL() override;
-    void resizeGL(int w, int h) override;
 
     void tabletEvent(QTabletEvent* e) override;
     void mousePressEvent(QMouseEvent* e) override;
@@ -277,6 +288,9 @@ private:
     void completeStroke();
     void startNextHeldStroke();
     void startFinishing(const BrushSettings& settings);
+    std::optional<QPointF> lastPoint() const;
+    bool holdsShiftLine(Qt::KeyboardModifiers mods) const;
+    void paintShiftLine(const QPointF& to);
     void showStrokePaint();
     void continueStroke(const InputSample& s);
     void endStroke();
@@ -285,7 +299,13 @@ private:
     void moveHeldShape(const InputSample& s);
     void repaintShape();
     void shapeChanged();
-    void paintShapePreview(QPainter& painter);
+    void showShapeFrame();
+    std::vector<InputSample> shapePath() const;
+    void changeShape(const std::function<void(QuickShapeEdit&)>& change);
+    void startGlide(std::vector<InputSample> from);
+    qint64 glideElapsed() const;
+    void endGlide();
+    void landGlide();
     bool snapsToShapes() const;
     void syncShapePill();
     void placeShapePill();
@@ -302,12 +322,19 @@ private:
     // Zoomed out by 2^level or more, the canvas shows a texture of the picture at that scale, kept up to date apart from the full
     // one, which catches up when it's needed again.
     int reducedLevel() const;
+    // Whether a zoomed-out picture is drawn from its mipmaps. Fast does without: the reduced picture follows the zoom, so it's never much
+    // finer than the screen. While styles hold it at half size it is, from a quarter down, and would show every other line.
+    bool drawsMipmaps() const;
     bool reducedFits(int level) const;  // the canvas at that scale fits one texture
     // While nothing else goes on, the textures not shown, the full one and every reduced level, catch up a band at a time, so a zoom
     // only switches between pictures already there.
     void catchUpView();
+    // What a frame brings up to date of the picture at `level`: all of it, or with showInViewFirst the tiles in view.
+    QRect frameArea(int level) const;
+    bool behindAt(int level) const;  // changes still to be drawn into the texture of that level
     std::optional<int> levelBehind() const;  // the one nearest the shown level that has catching up to do; 0 is the full texture
 public:
+    bool isBehindForTesting() const { return levelBehind().has_value(); }
     // For the view bench: turns the reduced texture off, to compare with it, or on again.
     static void setReducedViewForTesting(bool on);
 
@@ -369,11 +396,13 @@ private:
     std::unique_ptr<QuickShapeTool> m_shapeTool;
     QuickShapePill* m_shapePill = nullptr;
     QTimer m_shapeHold;
-    QTimer m_shapeRepaint;  // repaints of the shape wait for the next frame, so a slow brush does not hold up the pointer
+    QTimer m_shapeFrame;  // a changed shape waits for the next frame, so a slow brush does not hold up the pointer
     QPointF m_stillAt;
     bool m_shapeMoved = false;
     QTimer m_shapeSettle;
-    bool m_shapePreviewing = false;
+    std::vector<InputSample> m_glideFrom;  // where the stroke comes from while it glides; else empty
+    QElapsedTimer m_glideClock;
+    std::optional<qint64> m_glideHeldAt;  // in place of the clock's time
     qint64 m_shapeRepaintCost = 0;
     qint64 m_shapeLiveRepaintLimit = kShapeLiveRepaintMs;
     bool m_quickShapes = true;
@@ -402,6 +431,7 @@ private:
     Mode m_mode = Mode::Idle;
     HeldGesture m_heldGesture = HeldGesture::None;
     Qt::KeyboardModifiers m_heldKeys;
+    Qt::KeyboardModifiers m_keysDown;  // every modifier held, for the Shift line under the pen; m_heldKeys has the held keys' alone
     std::unique_ptr<CanvasTool> m_heldTool;
     std::function<std::vector<LayerId>()> m_selectedLayers;
     bool m_spaceHeld = false;  // the pan key (m_held.pan, Space at the start) is held
@@ -431,6 +461,7 @@ private:
     };
     // By level: each one shown so far, kept and brought up to date when it's shown again, so a zoom only switches between them.
     std::map<int, ReducedTexture> m_reducedTextures;
+    bool m_inViewFirst = false;  // showInViewFirst
     QTimer m_viewCatchUp;
     void reducedChanged(const QRegion& area);
     std::vector<TexturePart> m_tintTexture;
@@ -446,6 +477,8 @@ private:
         bool lifted = false;
     };
     std::deque<HeldStroke> m_heldStrokes;
+    bool startWhole(const HeldStroke& stroke);
+    std::optional<QPointF> m_lastPoint;  // where the last stroke ended, on the canvas; none before one, or once the picture moved under it
     BrushSettings m_finishingSettings;
     QElapsedTimer m_finishingFor;
     QElapsedTimer m_frameClock;
