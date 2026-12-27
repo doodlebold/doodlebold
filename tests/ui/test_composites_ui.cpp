@@ -1502,6 +1502,10 @@ TEST_F(CompositeDragTest, TheCursorIsTheLayersOne) {
 // However a drag ends, the cursor, the rows and the buttons are as before it, nothing changes, and the next drag is a drag.
 TEST_F(CompositeDragTest, EveryEndPutsThePopupBack) {
     Document other(QSize(64, 64), QColor(Qt::white));
+    QWidget elsewhere;
+    elsewhere.show();
+    window->activateWindow();
+    settle();
     // Moved with nothing pressed: the pen above the tablet, or the mouse's button up.
     const auto hover = [&](const QPoint& at, bool byPen) {
         if (byPen) {
@@ -1528,6 +1532,18 @@ TEST_F(CompositeDragTest, EveryEndPutsThePopupBack) {
         {"its release lost, then a move", [&] { hover(row(QStringLiteral("Blink")), withPen); }},
         {"its release lost, then a press", [&] { press(row(QStringLiteral("Clouds"))); }},
         {"the popup hidden", [&] { popup()->hide(); }},
+        {"another window in front",
+         [&] {
+             ASSERT_TRUE(window->isActiveWindow());
+             elsewhere.activateWindow();
+             settle();
+             EXPECT_FALSE(window->isActiveWindow());
+             EXPECT_FALSE(list()->isDragging());
+             EXPECT_EQ(list()->viewport()->cursor().shape(), Qt::ArrowCursor);
+             release(on("compositeDuplicate"));  // where a drop would copy it
+             window->activateWindow();
+             settle();
+         }},
         {"another canvas",
          [&] {
              CompositeList* l = list();
