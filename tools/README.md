@@ -165,9 +165,6 @@ doodlebold_brush_pixels --compare dumps --only grid/pencil- --pictures pictures
 `--write` gives the same checksums everywhere. The PNG files it writes can differ in their bytes between two versions of Qt while
 holding the same picture, so commit only the pictures whose checksum changed.
 
-A platform could also keep a checksum file of its own (`--checksums`, `--compare --within`, and the jobs of ci.yml that are run by hand).
-That is from before every platform painted the same, and none is known to need it.
-
 ## Hardening
 
 `cmake/Hardening.cmake` gives every build the usual protections against a memory error being turned into running code. Its
