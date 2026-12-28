@@ -146,7 +146,8 @@ template <typename TileReader> bool nodeContent(const LayerNode& n, const TileRe
 }
 
 // A clipped layer shows only where its base is: source-atop, and the base keeps its alpha. The three channels are written out: as a
-// loop, GCC stopped unrolling them once compositeChildren grew with the blend modes, and the frame took 2 % more instructions.
+// loop, GCC stopped unrolling them once compositeChildren grew with the blend modes, and the frame took 2 % more instructions. Not
+// measured with Clang.
 void clipOnto(const LayerNode& c, const Buffer& src, Buffer& base, int pixels) {
     const float opacity = c.props.opacityFraction();
     for (int i = 0; i < pixels; ++i) {
@@ -399,7 +400,7 @@ void startOnPaper(const PaperRgb paper, Buffer& acc) {
 }
 
 // The two ways a pixel is shown. Inline, as each has two callers: GCC otherwise left them out of the loops, and a frame at full size took
-// 2 to 4 % longer over the checker.
+// 2 to 4 % longer over the checker. Not measured with Clang.
 inline void showOpaque(const float* s, std::uint8_t* dst) {
     dst[0] = toDisplay(s[0]);
     dst[1] = toDisplay(s[1]);

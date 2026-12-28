@@ -50,7 +50,7 @@ if(MSVC)
   add_link_options(/STACK:8388608)
 endif()
 
-# A sanitizer build: "address,undefined" or "thread" with GCC/Clang, "address" with MSVC. The sanitizer presets in CMakePresets.json
+# A sanitizer build: "address,undefined" or "thread" with Clang, "address" with MSVC. The sanitizer presets in CMakePresets.json
 # build one and run the tests in it; .github/workflows/ci.yml runs the address one.
 set(DOODLEBOLD_SANITIZE "" CACHE STRING "Sanitizers to build with, e.g. address,undefined")
 if(DOODLEBOLD_SANITIZE)

@@ -187,8 +187,8 @@ doodlebold_set_warnings(doodlebold_core)
 # -mfma: fused multiply-adds would move pixels (cmake/FloatingPoint.cmake).
 set_source_files_properties(core/stroke/DabTip.cpp core/stroke/StampTip.cpp core/stroke/StrokeMerge.cpp
   PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/arch:AVX2,-mavx2>")
-# The layer styles' planes, and laying them, are long plain loops, which GCC and Clang turn into AVX2 ones only at -O3. MSVC does at
-# its usual level, and so does clang-cl, whose /O2 is -O3 already.
+# The layer styles' planes, and laying them, are long plain loops, which GCC turned into AVX2 ones only at -O3. Clang does at -O2 too,
+# and keeps -O3 as nobody has compared the two for speed. MSVC does at its usual level, and clang-cl's /O2 is -O3 already.
 set_source_files_properties(core/layers/StylePlanes.cpp core/layers/StyleRender.cpp
   PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/arch:AVX2,-mavx2>$<$<NOT:$<BOOL:${MSVC}>>:$<SEMICOLON>-O3>")
 
