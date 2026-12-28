@@ -8,8 +8,7 @@ On Windows the `windows-clang` presets ask for `clang-cl`, Clang taking the Micr
 library and Windows SDK, so the libraries built for that compiler (Qt's, vcpkg's) fit. The `windows-msvc` presets, with the Microsoft
 compiler itself, are kept only for its address sanitizer, until that works with `clang-cl`.
 CMake before 3.29 doesn't know how to ask for a linker and takes the system's own, which works too. The sanitizer presets also need
-Clang's sanitizer libraries and `llvm-symbolizer`, which names the functions in their reports (Fedora's `compiler-rt` and `llvm`).
-Without it functions go unnamed or take a neighbour's name, so the suppressions, which go by names, miss Qt's known leaks and races.
+Clang's sanitizer libraries and elfutils (Fedora's `compiler-rt` and `elfutils`), which names the functions in their reports.
 
 **A build folder that GCC made** needs `--fresh` once: `cmake --fresh --preset linux-develop`, and the same for each other preset in use.
 Without it CMake drops the preset's settings as it changes the compiler, so a sanitizer folder would build without its sanitizer.
@@ -235,6 +234,7 @@ first configure of a build folder; to change it, pass `-DDOODLEBOLD_RELEASE_VERS
 | `lint_ui_theme_tokens.py` | Flags raw sizes, spacings, radii, fonts and colours in the UI code: they come from `src/ui/Theme.h` or the shared components. Exceptions, each with its reason, are in `ui_theme_tokens_allowlist.txt`. |
 | `lint_test_names.py` | Flags test names over 35 characters: a test's name is the one thing it checks, as a short claim. Run as the `test_names` test. |
 | `windows-start-and-quit.ps1` | Starts `doodlebold.exe`, closes it, and fails if it crashes, hangs or quits with an unexpected code. |
+| `sanitizer-symbolizer/` | Names the functions in the sanitizers' reports, private ones of Qt's too. The suppressions go by those names, so without it Qt's known leaks and races fail the tests. The sanitizer presets set it. |
 | `sanitizer-suppressions/` | The leaks and races that belong to Qt, Mesa or the system, which the sanitizer presets pass on. |
 
 ## Adding a tool

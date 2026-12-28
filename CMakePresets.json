@@ -293,6 +293,7 @@
         }
       },
       "environment": {
+        "ASAN_SYMBOLIZER_PATH": "${sourceDir}/tools/sanitizer-symbolizer/addr2line",
         "ASAN_OPTIONS": "detect_leaks=1:detect_stack_use_after_return=1:check_initialization_order=1:strict_init_order=1",
         "UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1:suppressions=${sourceDir}/tools/sanitizer-suppressions/ubsan.supp",
         "LSAN_OPTIONS": "suppressions=${sourceDir}/tools/sanitizer-suppressions/lsan.supp:print_suppressions=0",
@@ -317,6 +318,7 @@
         }
       },
       "environment": {
+        "UBSAN_SYMBOLIZER_PATH": "${sourceDir}/tools/sanitizer-symbolizer/addr2line",
         "UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1:suppressions=${sourceDir}/tools/sanitizer-suppressions/ubsan.supp",
         "GTEST_FILTER": "-TimelineUiTest.ThousandsOfFramesStayQuick:TimelineUiTest.BigCanvasStaysQuick:EffectsUiTest.LargeLayerDoesNotBlock"
       }
@@ -340,6 +342,7 @@
         }
       },
       "environment": {
+        "TSAN_SYMBOLIZER_PATH": "${sourceDir}/tools/sanitizer-symbolizer/addr2line",
         "TSAN_OPTIONS": "suppressions=${sourceDir}/tools/sanitizer-suppressions/tsan.supp:second_deadlock_stack=1:halt_on_error=1"
       }
     },

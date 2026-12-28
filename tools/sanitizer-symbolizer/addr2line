@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Names the functions in the sanitizers' reports, for the sanitizer presets (CMakePresets.json). The suppressions go by those names,
+# and most of them are private functions of Qt's, which Fedora keeps in a compressed section (.gnu_debugdata). elfutils' eu-addr2line
+# reads it. LLVM's own llvm-symbolizer (22) doesn't, and binutils' addr2line gives a neighbour's name.
+# Called addr2line because the sanitizers go by the program's name to know how to talk to it: -iCfe <file>, then an address a line.
+# DEBUGINFOD_URLS empty: elfutils would otherwise download each library's debug information, over 100 MB for Qt.
+DEBUGINFOD_URLS='' exec stdbuf -oL eu-addr2line "$@"

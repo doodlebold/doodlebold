@@ -35,8 +35,8 @@ PRESETS = ["test-before-merge", "test-thread-counts", "linux-ui-gl"]
 OPENGL_PRESET = "linux-ui-gl"
 
 # What the test programs read besides themselves, all of it part of every key. In the source tree: the fixtures, the presets (which
-# hold settings that ctest's list of the tests doesn't show) and the sanitizers' suppressions.
-SOURCE_INPUTS = ["tests/fixtures", "CMakePresets.json", "tools/sanitizer-suppressions"]
+# hold settings that ctest's list of the tests doesn't show), the sanitizers' suppressions and what names the functions they go by.
+SOURCE_INPUTS = ["tests/fixtures", "CMakePresets.json", "tools/sanitizer-suppressions", "tools/sanitizer-symbolizer"]
 # In the build folder: the plugins the tests load, the helper program they start and the screens the UI tests run on.
 BUILD_INPUTS = ["tests/test-plugins", "tests/screens", "src/doodlebold-plugin-host"]
 
