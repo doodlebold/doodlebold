@@ -15,7 +15,9 @@ if(MSVC)
   endif()
   add_compile_options(/fp:precise)
   if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-    add_compile_options(/clang:-ffp-contract=off)  # clang-cl's /fp:precise still contracts within an expression
+    # clang-cl's /fp:precise still contracts within an expression. Turning that off overrides a part of /fp:precise, as meant, and
+    # clang-cl would warn of it once for every file.
+    add_compile_options(/clang:-ffp-contract=off -Wno-overriding-option)
   endif()
 else()
   add_compile_options(-ffp-contract=off -fno-math-errno)

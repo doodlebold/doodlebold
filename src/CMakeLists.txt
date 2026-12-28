@@ -187,9 +187,10 @@ doodlebold_set_warnings(doodlebold_core)
 # -mfma: fused multiply-adds would move pixels (cmake/FloatingPoint.cmake).
 set_source_files_properties(core/stroke/DabTip.cpp core/stroke/StampTip.cpp core/stroke/StrokeMerge.cpp
   PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/arch:AVX2,-mavx2>")
-# The layer styles' planes, and laying them, are long plain loops, which GCC and Clang turn into AVX2 ones only at -O3 (MSVC does at its usual level).
+# The layer styles' planes, and laying them, are long plain loops, which GCC and Clang turn into AVX2 ones only at -O3. MSVC does at
+# its usual level, and so does clang-cl, whose /O2 is -O3 already.
 set_source_files_properties(core/layers/StylePlanes.cpp core/layers/StyleRender.cpp
-  PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/arch:AVX2,-mavx2$<SEMICOLON>-O3>")
+  PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/arch:AVX2,-mavx2>$<$<NOT:$<BOOL:${MSVC}>>:$<SEMICOLON>-O3>")
 
 # doodlebold_ui: widgets. Platform-specific code lives only in platform/.
 add_library(doodlebold_ui STATIC
