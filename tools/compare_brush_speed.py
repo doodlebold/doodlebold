@@ -63,10 +63,14 @@ def default_base() -> str:
 
 
 def build(source: Path, directory: Path) -> Path:
-    """A Release build with the benches, of any commit: plain CMake, so commits from before the presets build too."""
+    """A Release build with the benches, of any commit: plain CMake, so commits from before the presets build too.
+
+    With the presets' compiler and linker for both commits, so that only the code differs, and it is what the packages are built with.
+    --fresh, as a folder that another compiler made would lose the settings below as CMake changes the compiler.
+    """
     env = dict(os.environ, CCACHE_BASEDIR=str(source), CCACHE_NOHASHDIR="1")
-    configure = ["cmake", "-S", str(source), "-B", str(directory), "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
-                 "-DDOODLEBOLD_BUILD_BENCHES=ON"]
+    configure = ["cmake", "--fresh", "-S", str(source), "-B", str(directory), "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+                 "-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++", "-DCMAKE_LINKER_TYPE=LLD", "-DDOODLEBOLD_BUILD_BENCHES=ON"]
     subprocess.run(configure, check=True, env=env, stdout=subprocess.DEVNULL)
     subprocess.run(["cmake", "--build", str(directory)], check=True, env=env, stdout=subprocess.DEVNULL)
     return directory / "tests"

@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  linux-gcc:
+  linux-clang:
     # The reference platform: x86-64 with glibc, whose checksums the brush pixels hold to the bit.
     runs-on: ubuntu-24.04
     container: registry.fedoraproject.org/fedora:44

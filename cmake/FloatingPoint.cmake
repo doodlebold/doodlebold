@@ -7,7 +7,8 @@
 # - nothing that lets the compiler reorder or approximate (-ffast-math, /fp:fast), and no processor-specific code
 #   (-march=native, a CPU model, /arch:AVX2): the build runs on any x86-64 or ARM64 machine.
 # -fno-math-errno changes no value: the maths functions just don't set errno (nothing here reads it after them), so sqrt
-# and fmod become single instructions. The reference set is the same with it, and the first engine paints 3 to 4 % faster.
+# becomes a single instruction, and with GCC fmod too (Clang calls the system's: IEEE 754 gives both one right answer). The
+# reference set is the same with it, and the first engine paints 3 to 4 % faster.
 if(MSVC)
   if(MSVC_VERSION LESS 1930)
     message(FATAL_ERROR "Visual Studio 2022 or later is needed: earlier versions contract under /fp:precise")

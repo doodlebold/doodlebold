@@ -3,6 +3,14 @@
 How to build, test and package Doodlebold. Everything goes through CMake presets (`CMakePresets.json`), so a developer, the
 workflows in `.github/workflows/` and every operating system run the same commands. CMake 3.25 or newer.
 
+**The compiler** is Clang with the LLD linker, version 22 in every package. On Linux the presets ask for `clang`, `clang++` and LLD.
+CMake before 3.29 doesn't know how to ask for a linker and takes the system's own, which works too. The sanitizer presets also need
+Clang's sanitizer libraries and `llvm-symbolizer`, which names the functions in their reports (Fedora's `compiler-rt` and `llvm`).
+Without it functions go unnamed or take a neighbour's name, so the suppressions, which go by names, miss Qt's known leaks and races.
+
+**A build folder that GCC made** needs `--fresh` once: `cmake --fresh --preset linux-develop`, and the same for each other preset in use.
+Without it CMake drops the preset's settings as it changes the compiler, so a sanitizer folder would build without its sanitizer.
+
 ## Which one to run
 
 | You want to | Run | Takes about (16 cores) |
@@ -181,8 +189,8 @@ shows `Guard`.
 
 | File | When | Jobs |
 |---|---|---|
-| `pr.yml` | Every pull request | Linux GCC (`test-before-commit`, in `fedora:44`), Windows MSVC (unit and UI tests) |
-| `ci.yml` | Every push to main, or by hand | Linux GCC (`test-before-merge` and `test-thread-counts`), Linux Clang, ASan and UBSan, UI tests with OpenGL on Xvfb, Windows MSVC; by hand also the Windows platform checksums |
+| `pr.yml` | Every pull request | Linux (`test-before-commit`, in `fedora:44`), Windows MSVC (unit and UI tests) |
+| `ci.yml` | Every push to main, or by hand | Linux (`test-before-merge` and `test-thread-counts`), ASan and UBSan, UI tests with OpenGL on Xvfb, Windows MSVC; by hand also the Windows platform checksums |
 | `release.yml` | A release is published, or by hand | The Windows zip (started once on a clean runner), the RPM, the AppImage, attached to the release |
 
 They all install their dependencies through `.github/actions/setup/` and build through the presets above. A step that takes
@@ -219,7 +227,7 @@ first configure of a build folder; to change it, pass `-DDOODLEBOLD_RELEASE_VERS
 
 | Tool | What it does |
 |---|---|
-| `compare_brush_speed.py` | Measures how much faster or slower this checkout paints than another commit, which it builds itself with the benches on. Linux only: CPU counters through `perf` (`perf_event_paranoid` at 2 or lower); `--time` needs `taskset`, `--screen` needs `xvfb-run` and Mesa. `--help` for its options. Speed is judged on 2 and 4 cores and software OpenGL, as typical machines have, never on one fast machine alone. |
+| `compare_brush_speed.py` | Measures how much faster or slower this checkout paints than another commit, which it builds itself with the benches on, both with Clang and LLD. Linux only: CPU counters through `perf` (`perf_event_paranoid` at 2 or lower); `--time` needs `taskset`, `--screen` needs `xvfb-run` and Mesa. `--help` for its options. Speed is judged on 2 and 4 cores and software OpenGL, as typical machines have, never on one fast machine alone. |
 | `check.py` | Builds, then runs the tests that a change can affect: [above](#running-only-what-a-change-can-affect). `tools/check.py PRESET...` does it for other test presets, the sanitizers' among them. Linux only. |
 | `slow_tests.py` | Names the tests of the last run that took over 5 seconds without a reason in `slow_tests_allowlist.txt`. |
 | `lint_changed.py` | clang-format and clang-tidy on the lines changed since the branch left `dev` (`--base` for another). Needs Fedora's `clang-tools-extra` and `git-clang-format`. |

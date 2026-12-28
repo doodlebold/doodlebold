@@ -124,10 +124,11 @@ Written in C++20 with Qt 6.5 or newer, CMake and GoogleTest.
 
 ### Linux
 
-On Fedora, install the dependencies. Other distributions work too with Qt 6.5 or newer, under their own package names.
+It builds with Clang and the LLD linker. On Fedora, install the dependencies. Other distributions work too with Qt 6.5 or newer,
+under their own package names.
 
 ```bash
-sudo dnf install cmake ninja-build gcc-c++ qt6-qtbase-devel qt6-qtsvg-devel qt6-qtwayland-devel qt6-qtmultimedia-devel mesa-libGL-devel gtest-devel gmock-devel libjpeg-turbo-devel wayland-devel wayland-protocols-devel
+sudo dnf install cmake ninja-build clang lld qt6-qtbase-devel qt6-qtsvg-devel qt6-qtwayland-devel qt6-qtmultimedia-devel mesa-libGL-devel gtest-devel gmock-devel libjpeg-turbo-devel wayland-devel wayland-protocols-devel
 ```
 
 Optional: `ffmpeg-free` for video and timelapse export and to hear an animation's sound clips, and `ccache` for faster rebuilds.

@@ -24,7 +24,7 @@ permissions:
   contents: read
 
 jobs:
-  linux-gcc:
+  linux-clang:
     runs-on: ubuntu-24.04
     container: registry.fedoraproject.org/fedora:44
     steps:
@@ -46,19 +46,6 @@ jobs:
           name: brush-pixels-differences-linux
           path: build/tests/brush-pixels-differences
           if-no-files-found: ignore
-
-  linux-clang:
-    runs-on: ubuntu-24.04
-    container: registry.fedoraproject.org/fedora:44
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-
-      - uses: ./.github/actions/setup
-        with:
-          platform: fedora
-
-      - name: Build with Clang, then the checks before a commit
-        run: cmake --workflow --preset linux-clang
 
   linux-address-sanitizer:
     runs-on: ubuntu-24.04

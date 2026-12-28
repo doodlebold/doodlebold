@@ -14,10 +14,13 @@
     },
     {
       "name": "linux-develop",
-      "displayName": "Linux: everyday build with the tests (build/)",
+      "displayName": "Linux: everyday build with the tests, with Clang and LLD (build/)",
       "inherits": "base",
       "binaryDir": "${sourceDir}/build",
       "cacheVariables": {
+        "CMAKE_C_COMPILER": "clang",
+        "CMAKE_CXX_COMPILER": "clang++",
+        "CMAKE_LINKER_TYPE": "LLD",
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
         "DOODLEBOLD_BUILD_BENCHES": "OFF"
       },
@@ -35,16 +38,6 @@
       "cacheVariables": {
         "DOODLEBOLD_BUILD_BENCHES": "ON",
         "DOODLEBOLD_WARNINGS_AS_ERRORS": "ON"
-      }
-    },
-    {
-      "name": "linux-clang",
-      "displayName": "Linux: the everyday build with Clang",
-      "inherits": "linux-develop",
-      "binaryDir": "${sourceDir}/build-${presetName}",
-      "cacheVariables": {
-        "CMAKE_C_COMPILER": "clang",
-        "CMAKE_CXX_COMPILER": "clang++"
       }
     },
     {
@@ -169,10 +162,6 @@
       ]
     },
     {
-      "name": "linux-clang",
-      "configurePreset": "linux-clang"
-    },
-    {
       "name": "linux-ui-gl",
       "displayName": "Only the UI tests and what they need, in the everyday build's folder",
       "configurePreset": "linux-ui-gl",
@@ -293,11 +282,6 @@
           "name": "TimelapseCost|EffectSession\\.ALargeLayerDoesNotHoldUpTheCaller"
         }
       }
-    },
-    {
-      "name": "linux-clang",
-      "inherits": "test-before-commit",
-      "configurePreset": "linux-clang"
     },
     {
       "name": "linux-ui-gl",
@@ -491,23 +475,6 @@
         {
           "type": "test",
           "name": "test-before-merge"
-        }
-      ]
-    },
-    {
-      "name": "linux-clang",
-      "steps": [
-        {
-          "type": "configure",
-          "name": "linux-clang"
-        },
-        {
-          "type": "build",
-          "name": "linux-clang"
-        },
-        {
-          "type": "test",
-          "name": "linux-clang"
         }
       ]
     },
