@@ -156,12 +156,13 @@ Then build and run the tests in its MINGW64 shell:
 cmake --workflow --preset windows-mingw
 ```
 
-**With Visual Studio**, which the released zip is built with: you need Visual Studio 2022 with the C++ desktop workload, Qt 6.5 or
-newer (MSVC 2022 64-bit, with its Qt Multimedia add-on), CMake 3.25 or newer, and `vcpkg install gtest libjpeg-turbo`. In a Developer prompt, with `VCPKG_ROOT`
-set and Qt's `bin` folder on the `PATH`:
+**With Clang and Visual Studio's libraries**, which the released zip is built with: you need [LLVM](https://releases.llvm.org) 22
+(`winget install LLVM.LLVM`), Visual Studio 2022 or its Build Tools with the C++ desktop workload, for the C++ library and the Windows
+SDK, Qt 6.5 or newer (MSVC 2022 64-bit, with its Qt Multimedia add-on), CMake 3.25 or newer, and `vcpkg install gtest libjpeg-turbo`.
+In a Developer prompt, with `VCPKG_ROOT` set and LLVM's and Qt's `bin` folders on the `PATH`:
 
 ```bat
-cmake --workflow --preset windows-msvc
+cmake --workflow --preset windows-clang
 cmake --workflow --preset windows-zip
 ```
 

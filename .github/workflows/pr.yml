@@ -33,7 +33,7 @@ jobs:
       - name: Build, then the checks before a commit
         run: cmake --workflow --preset test-before-commit
 
-  windows-msvc:
+  windows-clang:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -43,4 +43,4 @@ jobs:
           platform: windows
 
       - name: Build, then the unit and UI tests
-        run: cmake --workflow --preset windows-msvc
+        run: cmake --workflow --preset windows-clang

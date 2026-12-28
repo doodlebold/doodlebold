@@ -5,7 +5,7 @@ description: Installs what one of the presets' platforms needs to build and test
 inputs:
   platform:
     description: >-
-      fedora (Linux, in a fedora:44 container), windows (Visual Studio 2022) or appimage (Ubuntu 22.04)
+      fedora (Linux, in a fedora:44 container), windows (Clang with Visual Studio 2022's libraries) or appimage (Ubuntu 22.04)
     required: true
 runs:
   using: composite

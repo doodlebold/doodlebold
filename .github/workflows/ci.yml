@@ -74,7 +74,7 @@ jobs:
       - name: Build, then the UI tests on a virtual X display
         run: ci/build-and-test-opengl-ui-on-virtual-display.sh
 
-  windows-msvc:
+  windows-clang:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -84,23 +84,23 @@ jobs:
           platform: windows
 
       - name: Build, then the unit and UI tests
-        run: cmake --workflow --preset windows-msvc
+        run: cmake --workflow --preset windows-clang
 
       - name: All 479 brush-pixel cases (information only until Windows has its own checksums)
         continue-on-error: true
-        run: ctest --preset windows-msvc-brush-pixels
+        run: ctest --preset windows-clang-brush-pixels
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()
         with:
           name: brush-pixels-differences-windows
-          path: build-windows-msvc/tests/brush-pixels-differences
+          path: build-windows-clang/tests/brush-pixels-differences
           if-no-files-found: ignore
 
   # By hand only, one group of cases at a time: Windows' renders compared pixel by pixel with Linux's at this commit, against the
   # platform tolerance, and those cases' checksums written into Windows' own file when they pass. Commit the uploaded
-  # checksums-windows-msvc.txt once every group is in it, and set DOODLEBOLD_BRUSH_PIXELS_CHECKSUMS=checksums-windows-msvc.txt in
-  # the windows-msvc preset (CMakePresets.json).
+  # checksums-windows-clang.txt once every group is in it, and set DOODLEBOLD_BRUSH_PIXELS_CHECKSUMS=checksums-windows-clang.txt in
+  # the windows-clang preset (CMakePresets.json).
   linux-brush-pixel-dumps:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
@@ -144,5 +144,5 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: checksums-windows-msvc
-          path: tests/fixtures/brush-pixels/checksums-windows-msvc.txt
+          name: checksums-windows-clang
+          path: tests/fixtures/brush-pixels/checksums-windows-clang.txt

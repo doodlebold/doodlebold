@@ -1,4 +1,4 @@
-# Installs GoogleTest and libjpeg-turbo through the runner's vcpkg, and points the windows-msvc presets at it through VCPKG_ROOT.
+# Installs GoogleTest and libjpeg-turbo through the runner's vcpkg, and points the Windows presets at it through VCPKG_ROOT.
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 

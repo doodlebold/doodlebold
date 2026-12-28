@@ -13,7 +13,7 @@
 //
 // <dir> holds checksums.txt, one "<case> <sha-256>" a line, and png/<case>.png for the cases picked to be looked at.
 // Every platform paints the same pixels (core/util/Maths.h), so checksums.txt serves them all, and any of them can write it. One that
-// still paints differently can keep its own file there (--checksums checksums-windows-msvc.txt), checked to the bit like the
+// still paints differently can keep its own file there (--checksums checksums-windows-clang.txt), checked to the bit like the
 // reference's. A platform's file is written (--write --checksums, which writes no pictures) only once its renders
 // pass --compare --within against the reference's dumps of the same commit: no channel further than kPlatformMostLevels from Linux's,
 // in no more than kPlatformMostShare of a case's pixels.

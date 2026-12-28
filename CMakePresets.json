@@ -110,9 +110,18 @@
       }
     },
     {
-      "name": "windows-msvc-release",
-      "displayName": "Windows: Visual Studio 2022 release build for the zip",
+      "name": "windows-clang",
+      "displayName": "Windows: build with the tests, with Clang and LLD (needs LLVM on the PATH, VCPKG_ROOT and a Developer prompt)",
       "inherits": "windows-msvc",
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "clang-cl",
+        "CMAKE_CXX_COMPILER": "clang-cl"
+      }
+    },
+    {
+      "name": "windows-clang-release",
+      "displayName": "Windows: release build for the zip, with Clang and LLD",
+      "inherits": "windows-clang",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "DOODLEBOLD_BUILD_TESTS": "OFF"
@@ -211,8 +220,12 @@
       "configurePreset": "windows-msvc"
     },
     {
-      "name": "windows-msvc-release",
-      "configurePreset": "windows-msvc-release"
+      "name": "windows-clang",
+      "configurePreset": "windows-clang"
+    },
+    {
+      "name": "windows-clang-release",
+      "configurePreset": "windows-clang-release"
     },
     {
       "name": "windows-mingw-cross",
@@ -412,6 +425,18 @@
       }
     },
     {
+      "name": "windows-clang",
+      "displayName": "Windows, Clang: unit and UI tests, offscreen",
+      "inherits": "windows-msvc",
+      "configurePreset": "windows-clang"
+    },
+    {
+      "name": "windows-clang-brush-pixels",
+      "displayName": "Windows, Clang: every brush-pixel case",
+      "inherits": "windows-msvc-brush-pixels",
+      "configurePreset": "windows-clang"
+    },
+    {
       "name": "windows-mingw",
       "displayName": "Windows, MinGW: unit and UI tests, offscreen",
       "inherits": "windows-msvc",
@@ -428,7 +453,7 @@
     },
     {
       "name": "windows-zip",
-      "configurePreset": "windows-msvc-release",
+      "configurePreset": "windows-clang-release",
       "generators": [
         "ZIP"
       ]
@@ -564,6 +589,23 @@
       ]
     },
     {
+      "name": "windows-clang",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "windows-clang"
+        },
+        {
+          "type": "build",
+          "name": "windows-clang"
+        },
+        {
+          "type": "test",
+          "name": "windows-clang"
+        }
+      ]
+    },
+    {
       "name": "windows-mingw",
       "steps": [
         {
@@ -604,11 +646,11 @@
       "steps": [
         {
           "type": "configure",
-          "name": "windows-msvc-release"
+          "name": "windows-clang-release"
         },
         {
           "type": "build",
-          "name": "windows-msvc-release"
+          "name": "windows-clang-release"
         },
         {
           "type": "package",

@@ -4,6 +4,9 @@ How to build, test and package Doodlebold. Everything goes through CMake presets
 workflows in `.github/workflows/` and every operating system run the same commands. CMake 3.25 or newer.
 
 **The compiler** is Clang with the LLD linker, version 22 in every package. On Linux the presets ask for `clang`, `clang++` and LLD.
+On Windows the `windows-clang` presets ask for `clang-cl`, Clang taking the Microsoft compiler's options, with Visual Studio's C++
+library and Windows SDK, so the libraries built for that compiler (Qt's, vcpkg's) fit. The `windows-msvc` presets, with the Microsoft
+compiler itself, are kept only for its address sanitizer, until that works with `clang-cl`. The MinGW presets use GCC.
 CMake before 3.29 doesn't know how to ask for a linker and takes the system's own, which works too. The sanitizer presets also need
 Clang's sanitizer libraries and `llvm-symbolizer`, which names the functions in their reports (Fedora's `compiler-rt` and `llvm`).
 Without it functions go unnamed or take a neighbour's name, so the suppressions, which go by names, miss Qt's known leaks and races.
@@ -26,7 +29,8 @@ Without it CMake drops the preset's settings as it changes the compiler, so a sa
 | Look for undefined behaviour alone (overflows, bad shifts, casts and the like), in 5 GB of memory; the first one found stops its test | `cmake --workflow --preset linux-undefined-sanitizer` | 3 minutes after a build, 13 with it |
 | Look for data races (by hand only; builds only the unit tests, and runs the `threads` label) | `cmake --workflow --preset linux-thread-sanitizer` | |
 | Build an RPM and install it | `cmake --workflow --preset fedora-rpm`, then `sudo dnf install build-linux-release/*.rpm` | |
-| Build the Windows zip on Windows | `cmake --workflow --preset windows-zip` (a Developer prompt, `VCPKG_ROOT` set) | |
+| Build the Windows zip on Windows | `cmake --workflow --preset windows-zip` (a Developer prompt, `VCPKG_ROOT` set, LLVM's `bin` on the `PATH`) | |
+| Build and test on Windows | `cmake --workflow --preset windows-clang`, then `ctest --preset windows-clang-brush-pixels` for every brush-pixel case (the same prompt) | |
 | Build and test on Windows without Visual Studio | `cmake --workflow --preset windows-mingw` (an MSYS2 MINGW64 shell with its gcc, cmake, ninja, qt6-base, qt6-svg, qt6-multimedia, gtest and libjpeg-turbo packages) | |
 | Build the Windows zip on Linux | `cmake --workflow --preset windows-mingw-zip` (Fedora's mingw64 packages, which `ci/install-fedora-mingw-packages.sh` installs, or a `fedora:44` container) | 1.5 minutes |
 | See whether a change made painting faster | `tools/compare_brush_speed.py` | 1 minute, plus building |
@@ -49,7 +53,7 @@ Only release.yml starts the program itself, on a Windows runner.
   that fit Qt and the painting code. Each check left out says why in the file. `tests/`, `plugins/`, `tests/plugins/` and the
   painting folders (`src/core/stroke`, `paint`, `raster`) add a `.clang-tidy` of their own that leaves a few more out, each with
   its reason.
-- **Warnings:** the project's own code builds with `-Wall -Wextra -Wpedantic -Wshadow -Wconversion` (`/W4` on MSVC). Qt's and
+- **Warnings:** the project's own code builds with `-Wall -Wextra -Wpedantic -Wshadow -Wconversion` (`/W4` with `clang-cl` and MSVC). Qt's and
   miniz's headers are system headers, so their warnings don't show.
 - **The `lint` preset** makes every warning an error, then fails on a file clang-format would change or anything clang-tidy
   reports. It needs clang-format and run-clang-tidy (Fedora's `clang-tools-extra`).
@@ -178,7 +182,7 @@ comments say what each one guards against.
 - **Linux:** `-fstack-protector-strong`, `-fstack-clash-protection`, position-independent executables (the plugin helper too),
   full RELRO (`-z relro -z now`) and `-D_FORTIFY_SOURCE=3`. FORTIFY is left out of Debug builds, which aren't optimised, and out of
   the sanitizer builds, where AddressSanitizer replaces the same functions.
-- **Windows:** Control Flow Guard (`/guard:cf`) with MSVC, and the stack protector with MinGW. The CET shadow stack (`/CETCOMPAT`) is
+- **Windows:** Control Flow Guard (`/guard:cf`) with `clang-cl` and MSVC, and the stack protector with MinGW. The CET shadow stack (`/CETCOMPAT`) is
   left out, as it made painting 8 % slower.
 
 None of them changes a floating-point result, and every brush-pixel case is the same with them. To see them on a linked
@@ -189,8 +193,8 @@ shows `Guard`.
 
 | File | When | Jobs |
 |---|---|---|
-| `pr.yml` | Every pull request | Linux (`test-before-commit`, in `fedora:44`), Windows MSVC (unit and UI tests) |
-| `ci.yml` | Every push to main, or by hand | Linux (`test-before-merge` and `test-thread-counts`), ASan and UBSan, UI tests with OpenGL on Xvfb, Windows MSVC; by hand also the Windows platform checksums |
+| `pr.yml` | Every pull request | Linux (`test-before-commit`, in `fedora:44`), Windows (unit and UI tests) |
+| `ci.yml` | Every push to main, or by hand | Linux (`test-before-merge` and `test-thread-counts`), ASan and UBSan, UI tests with OpenGL on Xvfb, Windows (unit and UI tests, brush pixels); by hand also the Windows platform checksums |
 | `release.yml` | A release is published, or by hand | The Windows zip (started once on a clean runner), the RPM, the AppImage, attached to the release |
 
 They all install their dependencies through `.github/actions/setup/` and build through the presets above. A step that takes
