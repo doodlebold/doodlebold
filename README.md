@@ -147,16 +147,7 @@ cmake --workflow --preset test-before-commit
 
 ### Windows
 
-There are two ways to build on Windows, and one of them is enough. A third makes the Windows zip on Linux.
-
-**With MSYS2**, the simpler one: install [MSYS2](https://www.msys2.org) and the packages [tools/README.md](tools/README.md) lists.
-Then build and run the tests in its MINGW64 shell:
-
-```bash
-cmake --workflow --preset windows-mingw
-```
-
-**With Clang and Visual Studio's libraries**, which the released zip is built with: you need [LLVM](https://releases.llvm.org) 22
+It builds with Clang and Visual Studio's libraries. You need [LLVM](https://releases.llvm.org) 22
 (`winget install LLVM.LLVM`), Visual Studio 2022 or its Build Tools with the C++ desktop workload, for the C++ library and the Windows
 SDK, Qt 6.5 or newer (MSVC 2022 64-bit, with its Qt Multimedia add-on), CMake 3.25 or newer, and `vcpkg install gtest libjpeg-turbo`.
 In a Developer prompt, with `VCPKG_ROOT` set and LLVM's and Qt's `bin` folders on the `PATH`:
@@ -167,13 +158,6 @@ cmake --workflow --preset windows-zip
 ```
 
 The first builds and runs the tests, the second makes the zip, with Qt beside `doodlebold.exe`.
-
-**From Linux**, with Fedora's MinGW-w64 packages (`ci/install-fedora-mingw-packages.sh` installs them), the Windows zip without
-the tests:
-
-```bash
-cmake --workflow --preset windows-mingw-zip
-```
 
 ## 💜 Credits
 

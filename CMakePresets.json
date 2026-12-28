@@ -126,35 +126,6 @@
         "CMAKE_BUILD_TYPE": "Release",
         "DOODLEBOLD_BUILD_TESTS": "OFF"
       }
-    },
-    {
-      "name": "windows-mingw-cross",
-      "displayName": "Windows from Linux: MinGW-w64 cross build (Fedora's mingw64 packages)",
-      "inherits": "base",
-      "toolchainFile": "/usr/share/mingw/toolchain-mingw64.cmake",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release",
-        "DOODLEBOLD_BUILD_TESTS": "OFF",
-        "DOODLEBOLD_MINGW_ROOT": "/usr/x86_64-w64-mingw32/sys-root/mingw"
-      },
-      "condition": {
-        "type": "equals",
-        "lhs": "${hostSystemName}",
-        "rhs": "Linux"
-      }
-    },
-    {
-      "name": "windows-mingw",
-      "displayName": "Windows: MSYS2 MinGW-w64 build with tests (from an MSYS2 MINGW64 shell)",
-      "inherits": "base",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "RelWithDebInfo"
-      },
-      "condition": {
-        "type": "equals",
-        "lhs": "${hostSystemName}",
-        "rhs": "Windows"
-      }
     }
   ],
   "buildPresets": [
@@ -226,14 +197,6 @@
     {
       "name": "windows-clang-release",
       "configurePreset": "windows-clang-release"
-    },
-    {
-      "name": "windows-mingw-cross",
-      "configurePreset": "windows-mingw-cross"
-    },
-    {
-      "name": "windows-mingw",
-      "configurePreset": "windows-mingw"
     }
   ],
   "testPresets": [
@@ -435,12 +398,6 @@
       "displayName": "Windows, Clang: every brush-pixel case",
       "inherits": "windows-msvc-brush-pixels",
       "configurePreset": "windows-clang"
-    },
-    {
-      "name": "windows-mingw",
-      "displayName": "Windows, MinGW: unit and UI tests, offscreen",
-      "inherits": "windows-msvc",
-      "configurePreset": "windows-mingw"
     }
   ],
   "packagePresets": [
@@ -454,13 +411,6 @@
     {
       "name": "windows-zip",
       "configurePreset": "windows-clang-release",
-      "generators": [
-        "ZIP"
-      ]
-    },
-    {
-      "name": "windows-mingw-zip",
-      "configurePreset": "windows-mingw-cross",
       "generators": [
         "ZIP"
       ]
@@ -606,23 +556,6 @@
       ]
     },
     {
-      "name": "windows-mingw",
-      "steps": [
-        {
-          "type": "configure",
-          "name": "windows-mingw"
-        },
-        {
-          "type": "build",
-          "name": "windows-mingw"
-        },
-        {
-          "type": "test",
-          "name": "windows-mingw"
-        }
-      ]
-    },
-    {
       "name": "fedora-rpm",
       "displayName": "Release build and its RPM, in build-linux-release/",
       "steps": [
@@ -655,24 +588,6 @@
         {
           "type": "package",
           "name": "windows-zip"
-        }
-      ]
-    },
-    {
-      "name": "windows-mingw-zip",
-      "displayName": "Windows zip cross-built on Linux with MinGW-w64",
-      "steps": [
-        {
-          "type": "configure",
-          "name": "windows-mingw-cross"
-        },
-        {
-          "type": "build",
-          "name": "windows-mingw-cross"
-        },
-        {
-          "type": "package",
-          "name": "windows-mingw-zip"
         }
       ]
     },

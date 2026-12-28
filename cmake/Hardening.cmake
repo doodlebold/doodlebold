@@ -40,12 +40,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_compile_options("$<$<NOT:$<CONFIG:Debug>>:-U_FORTIFY_SOURCE>"
                         "$<$<NOT:$<CONFIG:Debug>>:-D_FORTIFY_SOURCE=${DOODLEBOLD_FORTIFY_LEVEL}>")
   endif()
-elseif(MINGW)
-  # The stack protector, as on Linux. MinGW-w64's runtime has __stack_chk_fail, so no libssp DLL is needed beside the exe; the
-  # flag goes to the link too, so the driver brings in whatever the toolchain wants. Address randomisation and no-execute data are
-  # binutils' defaults for Windows.
-  add_compile_options(-fstack-protector-strong)
-  add_link_options(-fstack-protector-strong)
 elseif(MSVC)
   # Control Flow Guard: an indirect call (a virtual function, a function pointer) may only go to the start of a function the
   # linker listed, not into the middle of one an attacker picked. Compiler and linker both need the flag.

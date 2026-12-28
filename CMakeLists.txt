@@ -48,8 +48,6 @@ endif()
 # The main thread's stack: 1 MB by default on Windows, 8 MB on Linux, where the program is mostly developed.
 if(MSVC)
   add_link_options(/STACK:8388608)
-elseif(MINGW)
-  add_link_options(-Wl,--stack,8388608)
 endif()
 
 # A sanitizer build: "address,undefined" or "thread" with GCC/Clang, "address" with MSVC. The sanitizer presets in CMakePresets.json
