@@ -852,10 +852,17 @@ void StampWalk::beginHairs(const InputSample& first) {
     m_wanderState = (std::bit_cast<std::uint64_t>(first.pos.x()) * kSplitMixStep ^ std::bit_cast<std::uint64_t>(first.pos.y())) +
                     first.timestampMs * kSplitMixFirst;
     const auto either = [this] { return 2.0 * nextFrom(m_wanderState) - 1.0; };
+    // Drawn before the point is made, y first: which of two arguments of one call is worked out first is the compiler's choice, and
+    // GCC and Clang choose differently, so the hairs would wander differently.
+    const auto knot = [&either] {
+        const double y = either();
+        const double x = either();
+        return QPointF(x, y);
+    };
     for (HairTrack& hair : m_hairs) {
         hair.lag = m_tip.hairWander * kHairLagMost * nextFrom(m_wanderState);
-        hair.knots[0] = QPointF(either(), either());
-        hair.knots[1] = QPointF(either(), either());
+        hair.knots[0] = knot();
+        hair.knots[1] = knot();
     }
 }
 
@@ -880,11 +887,16 @@ void StampWalk::advanceWander(double by) {
     m_hairWandered += by;
     const double spacing = kHairWanderLength * 2.0 * m_tip.radius;
     const auto either = [this] { return 2.0 * nextFrom(m_wanderState) - 1.0; };
+    const auto knot = [&either] {  // y first, as in beginHairs
+        const double y = either();
+        const double x = either();
+        return QPointF(x, y);
+    };
     while (m_hairWandered >= static_cast<double>(m_hairKnot + 1) * spacing) {
         ++m_hairKnot;
         for (HairTrack& hair : m_hairs) {
             hair.knots[0] = hair.knots[1];
-            hair.knots[1] = QPointF(either(), either());
+            hair.knots[1] = knot();
         }
     }
 }
