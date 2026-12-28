@@ -104,8 +104,6 @@ QByteArray makeHeader() {
     const links::SystemFacts facts = links::systemFacts();
 #if defined(__clang__)
     const QByteArray compiler = "Clang " __clang_version__;
-#elif defined(__GNUC__)
-    const QByteArray compiler = "GCC " __VERSION__;
 #elif defined(_MSC_VER)
     const QByteArray compiler = "MSVC " + QByteArray::number(_MSC_FULL_VER);
 #else
