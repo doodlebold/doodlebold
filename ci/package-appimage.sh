@@ -12,6 +12,9 @@ LINUXDEPLOY_QT_URL=https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases
 # its value is the file's own as downloaded on 2026-12-20, its size the 12,317,424 bytes GitHub lists for it.
 LINUXDEPLOY_SHA256=c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d
 LINUXDEPLOY_QT_SHA256=15106be885c1c48a021198e7e1e9a48ce9d02a86dd0a1848f00bdbf3c1c92724
+# The newest glibc and libstdc++ symbols a program here may ask for: those of Ubuntu 22.04, the oldest system the AppImage starts on.
+NEWEST_GLIBC=2.35
+NEWEST_GLIBCXX=3.4.30
 ICON=AppDir/usr/share/icons/hicolor/256x256/apps/doodlebold.png
 
 export APPIMAGE_EXTRACT_AND_RUN=1
@@ -35,3 +38,17 @@ cp "$ICON" AppDir/doodlebold.png  # appimagetool makes .DirIcon from it
 for file in libQt6Multimedia.so.6 libffmpegmediaplugin.so; do
   [ -n "$(find AppDir -name "$file")" ] || { echo "The AppImage has no $file" >&2; exit 1; }
 done
+
+# The AppImage takes glibc and libstdc++ from the system it runs on, so a file that asks for a newer one wouldn't start there.
+newest_asked_for() {  # <GLIBC or GLIBCXX>, over every program and library in the package
+  { find AppDir -type f -exec objdump -p {} + 2>/dev/null || true; } | sed -n "s/.* $1_\([0-9][0-9.]*\)\$/\1/p" | sort -Vu | tail -n 1
+}
+check_newest() {  # <GLIBC or GLIBCXX> <the newest version allowed>
+  local newest
+  newest=$(newest_asked_for "$1")
+  [ -n "$newest" ] || { echo "No file in the AppImage names a $1 version: the check read nothing" >&2; exit 1; }
+  [ "$(printf '%s\n%s\n' "$newest" "$2" | sort -V | tail -n 1)" = "$2" ] ||
+    { echo "The AppImage needs $1_$newest, newer than Ubuntu 22.04's $2" >&2; exit 1; }
+}
+check_newest GLIBC "$NEWEST_GLIBC"
+check_newest GLIBCXX "$NEWEST_GLIBCXX"
