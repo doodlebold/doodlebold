@@ -876,6 +876,21 @@ TEST(CompositeFiles, OddValuesNeverHarm) {
     EXPECT_GT(opened, 0);
 }
 
+// A track names its layers by id. A number no id can hold is no layer's: turned into an id all the same, one past the range came
+// round to another layer's.
+TEST(CompositeFiles, TrackLayerIdsMustBeIds) {
+    const QByteArray file = saved(canvasOf(kinds()[0])->content());
+    const QJsonArray tracks = manifestOf(file)["animation"].toObject()["tracks"].toArray();
+    const auto shown = std::ranges::find_if(tracks, [](const QJsonValue& t) { return !t.toObject()["layers"].toArray().isEmpty(); });
+    ASSERT_NE(shown, tracks.end());
+    const Path at = {"animation", "tracks", static_cast<int>(shown - tracks.begin()), "layers", 0};
+    const double id = shown->toObject()["layers"].toArray()[0].toDouble();
+    ASSERT_TRUE(parse(with(file, at, id)).ok());
+    constexpr double kIdsRange = 4294967296.0;  // 2^32: ids are 32-bit
+    for (const double none : {id + kIdsRange, id - kIdsRange, id + 0.5, -1.0, 0.0, 1e300})
+        expectCorrupt(with(file, at, none), "(track layers)", qPrintable(QString::number(none)));
+}
+
 // ---- Saving ----
 
 TEST(CompositeFiles, AFaultKeepsTheOldFile) {
