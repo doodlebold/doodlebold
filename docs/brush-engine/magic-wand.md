@@ -1,7 +1,7 @@
 # MagicWand.cpp: the area a click selects or fills
 
 The named values in `src/core/selection/MagicWand.cpp`: what each is, what it does, and how it was chosen. The values themselves are in the
-code. The Magic Wand and the Bucket share this search.
+code. The Magic Wand and the Bucket share this search. `WandWorker.cpp`, which tunes the wand's last click, has no values of its own.
 
 1. **Away:** how far each pixel is from joining. In Transparent Area that is how solid it is, else how far its colour is from the clicked
    one's. Past the setting's limit it is a line.

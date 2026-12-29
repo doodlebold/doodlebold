@@ -636,8 +636,8 @@ template <typename Op> auto Document::apply(const QString& text, Op&& op, int me
     return result;
 }
 
-template <typename Op> EditResult<> Document::applySelection(const QString& text, Op&& op, StepChanges changes) {
-    return apply(text, std::forward<Op>(op), 0, kNoLayer, changes);
+template <typename Op> EditResult<> Document::applySelection(const QString& text, Op&& op, StepChanges changes, int mergeKey) {
+    return apply(text, std::forward<Op>(op), mergeKey, kNoLayer, changes);
 }
 
 EditResult<> Document::setBackground(const CanvasBackground& background) {
@@ -1001,9 +1001,10 @@ EditResult<> Document::invertSelection() {
     return applySelection(tr("Invert Selection"), [](DocumentState& s) { return selection_edits::invert(s); });
 }
 
-EditResult<> Document::setSelection(SelectionMask shape, selection::CombineMode mode, const QString& undoText) {
-    return applySelection(undoText.isEmpty() ? selectionText(mode) : undoText,
-                          [&](DocumentState& s) { return selection_edits::set(s, shape, mode); });
+EditResult<> Document::setSelection(SelectionMask shape, selection::CombineMode mode, const QString& undoText, int mergeKey) {
+    return applySelection(
+        undoText.isEmpty() ? selectionText(mode) : undoText, [&](DocumentState& s) { return selection_edits::set(s, shape, mode); },
+        StepChanges::Selection, mergeKey);
 }
 
 EditResult<> Document::dilateSelection(int pixels) {

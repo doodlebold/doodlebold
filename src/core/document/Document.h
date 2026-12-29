@@ -386,9 +386,9 @@ public:
     EditResult<> deselect();
     EditResult<> invertSelection();
     // Combines shape (built with selection:: operations for this canvas size) with the selection; a result that selects nothing
-    // deselects. undoText replaces the default step name.
+    // deselects. undoText replaces the default step name. Consecutive calls with the same non-zero mergeKey are one undo step.
     EditResult<> setSelection(SelectionMask shape, selection::CombineMode mode = selection::CombineMode::Replace,
-                              const QString& undoText = {});
+                              const QString& undoText = {}, int mergeKey = 0);
     EditResult<> dilateSelection(int pixels);
     EditResult<> erodeSelection(int pixels);
     // The layer's opacity as a selection (Ctrl+click on a thumbnail); a folder: its composite.
@@ -473,7 +473,8 @@ private:
     template <typename Op>
     auto apply(const QString& text, Op&& op, int mergeKey = 0, LayerId mergeLayer = kNoLayer, StepChanges changes = StepChanges::Any);
     // apply for an edit of the selection alone.
-    template <typename Op> EditResult<> applySelection(const QString& text, Op&& op, StepChanges changes = StepChanges::Selection);
+    template <typename Op>
+    EditResult<> applySelection(const QString& text, Op&& op, StepChanges changes = StepChanges::Selection, int mergeKey = 0);
     void installState(DocumentState s);
     void readAhead();
     void framesArrived();

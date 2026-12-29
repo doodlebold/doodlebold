@@ -1,6 +1,7 @@
-// How the Magic Wand and the Bucket find an area under soft lines and between gaps.
+// How the Magic Wand and the Bucket find an area under soft lines and between gaps, and the worker that tunes a click.
 #include "core/selection/MagicWand.h"
 #include "core/selection/WandAreas.h"
+#include "core/selection/WandWorker.h"
 #include "core/util/CpuCores.h"
 
 #include <gtest/gtest.h>
@@ -263,4 +264,58 @@ TEST(WandAreas, StoppedPartingGivesNothing) {
 TEST(MagicWand, StoppedSearchGivesNothing) {
     const std::atomic<bool> stop = true;
     EXPECT_FALSE(selection::magicWand(TiledImage(kLineCanvas), {10, 40}, transparentArea(), stop));
+}
+
+namespace {
+
+// Clear left of the line, half solid right of it, so the limit says how much a click takes in.
+selection::WandWorker::Work workWith(int limit) {
+    const auto alpha = [](int x, int) { return x == kMiddle ? kSolidLine : x > kMiddle ? 100 : x > 30 ? 50 : 0; };
+    return {layerOf(kLineCanvas, alpha), {10, 40}, transparentArea(limit), std::nullopt, selection::CombineMode::Replace};
+}
+
+}
+
+TEST(WandWorker, NewestSettingsWin) {
+    std::atomic<int> landed = 0;
+    selection::WandWorker worker([&landed] { ++landed; });
+    constexpr int kWanted = 60;  // more values than searches could keep up with
+    for (int limit = 0; limit <= kWanted; ++limit)
+        worker.want(workWith(limit));
+    worker.waitUntilDone();
+    const auto done = worker.takeDone();
+    ASSERT_FALSE(done.empty());
+    ASSERT_TRUE(done.back().selection);
+    EXPECT_EQ(done.back().work.options.transparencyRange, kWanted);
+    EXPECT_TRUE(same(*done.back().selection, selection::magicWand(workWith(kWanted).source, {10, 40}, transparentArea(kWanted))));
+    EXPECT_TRUE(worker.takeDone().empty()) << "each is handed over once";
+}
+
+TEST(WandWorker, DroppedClickLeavesNothing) {
+    selection::WandWorker worker([] {});
+    for (int limit = 0; limit < 20; ++limit)
+        worker.want(workWith(limit));
+    worker.drop();
+    worker.waitUntilDone();
+    for (const auto& done : worker.takeDone())
+        EXPECT_FALSE(done.selection);
+    worker.want(workWith(60));
+    worker.waitUntilDone();
+    const auto after = worker.takeDone();
+    ASSERT_EQ(after.size(), 1U);
+    EXPECT_TRUE(after.front().selection) << "the next click's is worked out";
+}
+
+TEST(WandWorker, CombinesWithWhatWasSelected) {
+    selection::WandWorker worker([] {});
+    auto work = workWith(0);
+    work.before = selection::rectangle(kLineCanvas, QRectF(90, 10, 20, 20), false);
+    work.combine = selection::CombineMode::Add;
+    worker.want(std::move(work));
+    worker.waitUntilDone();
+    const auto done = worker.takeDone();
+    ASSERT_EQ(done.size(), 1U);
+    ASSERT_TRUE(done.front().selection);
+    EXPECT_TRUE(inside(*done.front().selection, 100, 20));
+    EXPECT_TRUE(inside(*done.front().selection, 10, 40));
 }

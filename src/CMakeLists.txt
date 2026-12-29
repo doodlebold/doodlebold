@@ -128,6 +128,7 @@ add_library(doodlebold_core STATIC
   core/selection/SelectionMask.cpp core/selection/SelectionMask.h
   core/selection/SelectionOps.cpp core/selection/SelectionOps.h
   core/selection/SelectionOutline.cpp core/selection/SelectionOutline.h
+  core/selection/WandWorker.cpp core/selection/WandWorker.h
   core/transform/Lift.cpp core/transform/Lift.h
   core/transform/Resample.cpp core/transform/Resample.h
   core/transform/Warp.cpp core/transform/Warp.h
