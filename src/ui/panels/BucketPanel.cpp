@@ -72,8 +72,7 @@ BucketPanel::BucketPanel(ToolBox* tools, QWidget* parent) : QWidget(parent), m_t
     root->addWidget(components::sectionHeading(tr("Selection Mode"), this));
     m_modes = new QButtonGroup(this);
     radio(m_modes, root, tr("Enclosed Transparent Area"), "bucket_enclosed", int(WandMode::EnclosedTransparent),
-          tr("Fills the see-through area around the click, up to the lines that close it in, and a little under their soft "
-             "edges."));
+          tr("Fills the see-through area around the click, up to the lines that close it in, and behind their soft edges."));
     radio(m_modes, root, tr("Similar Colored Area"), "bucket_similar", int(WandMode::SimilarColour),
           tr("Fills the connected area around the click whose colour is close to the clicked pixel's."));
     radio(m_modes, root, tr("All Similar Colored Pixels"), "bucket_allSimilar", int(WandMode::AllSimilar),
