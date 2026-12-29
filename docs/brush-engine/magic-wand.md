@@ -9,6 +9,7 @@ code. The Magic Wand and the Bucket share this search. `WandWorker.cpp`, which t
 3. **Pockets:** a slit or a speck that opens into one area alone is part of it, however narrow its mouth.
 4. **Under the lines**, in Transparent Area: the clicked area and all others climb the lines at once, the least solid pixels first. They meet
    on a line's darkest part, so no pale rim is left and none goes round a line's end to its other side (a watershed: Vincent and Soille 1991).
+   The Bucket's colour goes behind what the layer already has there (`layer_ops::fillBehind`), so lines on its own layer keep their edges.
 5. **Smooth Edge** softens the edge outward by a pixel.
 
 Whole numbers only, with every tie broken by a fixed rule, so a click selects the same on any machine and number of threads

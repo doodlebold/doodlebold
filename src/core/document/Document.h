@@ -346,8 +346,8 @@ public:
     EditResult<> fillLayer(LayerId id, const QColor& color);
     // The Bucket: Fill, weighted by `area`'s coverage in place of the selection's (the caller clips it to the
     // selection), as one undo step. Preserve Opacity, Lock and the mask as target act as they do for Fill. NoChange for an
-    // empty area.
-    EditResult<> fillArea(LayerId id, const QColor& color, const SelectionMask& area);
+    // empty area. `behind` lays it under the layer's own paint (layer_ops::fillBehind); a mask as target is still replaced.
+    EditResult<> fillArea(LayerId id, const QColor& color, const SelectionMask& area, bool behind = false);
     // A new raster layer holding pixels (canvas-sized) above the current layer; it becomes current. SizeMismatch for another
     // canvas size.
     EditResult<LayerId> addImageLayer(TiledImage pixels, const QString& name);

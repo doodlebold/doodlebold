@@ -934,11 +934,13 @@ EditResult<> Document::fillLayer(LayerId id, const QColor& color) {
     });
 }
 
-EditResult<> Document::fillArea(LayerId id, const QColor& color, const SelectionMask& area) {
+EditResult<> Document::fillArea(LayerId id, const QColor& color, const SelectionMask& area, bool behind) {
     id = reachLayer(id);  // the current track's own, shown (reachLayer)
     if (area.isEmpty())
         return EditResult<>::failure(EditError::NoChange);
     return apply(tr("Bucket"), [&](DocumentState& s) {
+        if (behind && !(s.maskTarget && id == s.current))
+            return layer_ops::fillBehind(s, id, color, area);
         std::optional<SelectionMask> kept = std::exchange(s.selection, area);
         EditResult<> filled = s.maskTarget && id == s.current ? layer_ops::fillMask(s, id, color) : layer_ops::fill(s, id, color);
         s.selection = std::move(kept);
