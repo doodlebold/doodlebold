@@ -9,6 +9,7 @@
 
 class QButtonGroup;
 class QCheckBox;
+class QLabel;
 
 namespace doodlebold {
 
@@ -31,6 +32,7 @@ private:
     QButtonGroup* m_modes = nullptr;
     ValueBar* m_threshold = nullptr;
     ValueBar* m_gap = nullptr;
+    QLabel* m_gapLabel = nullptr;
     QButtonGroup* m_source = nullptr;
     QCheckBox* m_antialias = nullptr;
     QCheckBox* m_ignoreSelection = nullptr;

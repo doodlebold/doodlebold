@@ -489,6 +489,15 @@ TEST_F(SelectionToolsTest, PanelsEditTheOptionsAndFollowThem) {
     EXPECT_EQ(w.source, WandSource::MergedImage);
     EXPECT_FALSE(w.antialias);
 
+    const auto* closeGaps = find("gapBar");
+    EXPECT_TRUE(closeGaps->isEnabled());
+    static_cast<QAbstractButton*>(find("wand_allSimilar"))->click();
+    EXPECT_FALSE(closeGaps->isEnabled()) << "All Similar Colors closes no gaps";
+    EXPECT_FALSE(closeGaps->parentWidget()->isEnabled()) << "its label too";
+    EXPECT_TRUE(test::saveScreenshot(panel.grab(), QStringLiteral("tool_panel_wand_all_similar")));
+    static_cast<QAbstractButton*>(find("wand_similar"))->click();
+    EXPECT_TRUE(closeGaps->isEnabled());
+
     FixedToolOptions o = tools.fixedOptions();
     o.wand.gapTolerance = 21;
     tools.setFixedOptions(o);

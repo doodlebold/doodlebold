@@ -141,9 +141,11 @@ TEST_F(BucketTest, PanelEditsTheTool) {
           "Gap Tolerance", "Selection Source", "Current Layer", "Merged Image", "Anti-Aliasing", "Ignore Existing Selection"})
         EXPECT_TRUE(texts.contains(QString::fromLatin1(text))) << text;
 
-    child<QRadioButton>(panel.bucketPanel(), "bucket_allSimilar")->click();
     child<ValueBar>(panel.bucketPanel(), "bucketThresholdBar")->setValue(70);
     child<ValueBar>(panel.bucketPanel(), "bucketGapBar")->setValue(5);
+    EXPECT_TRUE(child<ValueBar>(panel.bucketPanel(), "bucketGapBar")->isEnabled());
+    child<QRadioButton>(panel.bucketPanel(), "bucket_allSimilar")->click();
+    EXPECT_FALSE(child<ValueBar>(panel.bucketPanel(), "bucketGapBar")->isEnabled()) << "it closes no gaps there";
     child<QRadioButton>(panel.bucketPanel(), "bucket_sourceCurrent")->click();
     child<QCheckBox>(panel.bucketPanel(), "bucketIgnoreSelectionCheck")->click();
     const BucketSettings& b = tools.settings().bucket;
