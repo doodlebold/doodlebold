@@ -1961,7 +1961,7 @@ std::function<QImage()> Document::cellThumbnailMaker(int track, int frame, int h
         if (const QImage preview = away->previewImage(); !preview.isNull())
             return previewThumbnail(preview, canvas, maxSide, paper);
         std::vector<LayerNode> held;
-        for (const LayerNode& n : *away->read())
+        for (const FrameLease lease = away->read(); const LayerNode& n : *lease)
             take(held, n);
         return layerThumbnails(held, canvas, maxSide, height, paper);
     };

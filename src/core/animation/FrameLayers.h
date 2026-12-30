@@ -20,7 +20,7 @@ struct FrameFileRef;  // where in a saved .doodle a frame's pixels are (DoodleFo
 
 using FrameNodes = std::vector<LayerNode>;
 // A frame's layers held in memory: whoever holds one keeps them there while using them (a composite, an export worker, the file
-// writer), so they never vanish under it.
+// writer), so they never vanish under it. Give it a name: `for (n : *h->read())` lets go of them before its first turn.
 using FrameLease = std::shared_ptr<const FrameNodes>;
 
 // The layers of a frame away from the playhead, bottom → top: one value that never changes, shared by every copy of the

@@ -786,7 +786,8 @@ QJsonObject frameToJson(const AnimationFrame& f) {
     fo[QLatin1String("currentLayer")] = static_cast<qint64>(f.current.value());
     QJsonArray own;
     if (f.layers)
-        for (const LayerNode& n : *f.layers->outline())  // no pixels needed: never read back from the store or file for this
+        // No pixels needed: never read back from the store or file for this.
+        for (const FrameLease held = f.layers->outline(); const LayerNode& n : *held)
             own.append(nodeToJson(n));
     fo[QLatin1String("layers")] = own;
     return fo;
