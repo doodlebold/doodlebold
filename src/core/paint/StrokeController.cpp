@@ -206,6 +206,10 @@ StrokePlace StrokeController::placeOf(const TiledImage& layer) const {
 void StrokeController::showAlong(const std::vector<InputSample>& path, int level) {
     if (!isActive())
         return;
+    if (m_settings.tool == ToolType::PixelArtPen) {
+        showPainted(path);
+        return;
+    }
     const int texel = StrokeRibbon::texelFor(m_settings, level);
     if (m_ribbon) {
         takeShownOff();
@@ -222,6 +226,14 @@ void StrokeController::showAlong(const std::vector<InputSample>& path, int level
         m_target->setTile(coord.x, coord.y, tile);
         report(coord.pixelRect());
     }
+    m_shownAlong = true;
+    m_doc->holdStrokeFrames(true);
+}
+
+// The Pixel Pen paints the path itself: every pixel of its line counts, so a look bent along the path would show others than the pen
+// leaves, and its hard tips are quick to lay.
+void StrokeController::showPainted(const std::vector<InputSample>& path) {
+    repaintAlong(path);
     m_shownAlong = true;
     m_doc->holdStrokeFrames(true);
 }

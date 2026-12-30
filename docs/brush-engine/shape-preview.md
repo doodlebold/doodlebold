@@ -20,11 +20,15 @@ with its points. When the shape rests, the brush paints it, and nothing of this 
 `StrokeController::showAlong` puts those tiles on the layer and `takeShownOff` takes them off again. No timelapse frame is recorded
 in between.
 
+**The Pixel Pen has no ribbon.** Every pixel of its line counts, so `showAlong` paints the path with the pen itself (`showPainted`), and
+what shows is what stays. On a 3000 px canvas a frame took 0.5 to 6 ms for shapes of 300 px, and 3 to 33 ms for ones of 2800 px, at 1 to
+500 px and painted in the background as the canvas does.
+
 ### What the brush laid
 
 On a clear or see-through layer, the change in opacity says it. Over solid paint it can't, so `laidOn` goes by the tool:
 
-- **Pencil and Pixel Art Pen:** how far the colour went toward the brush's.
+- **Pencil:** how far the colour went toward the brush's.
 - **Brush and Marker**, which pick up what they go over: the density the pressure gives, and never less than the colour's change needs.
 - **Water Color**, which melts what it goes over into its own paint: all that is there is its.
 - **Eraser**, and painting with the transparent colour: how much opacity is gone.
@@ -65,7 +69,7 @@ afresh, so a stroke lifted from a rounded edge doesn't get a second one.
 
 **How it was chosen.** Measured as the summed coverage across straight strokes of 6 to 200 px at three pressures. The Pencil, Brush and Eraser
 came out about 0.32 px narrower than twice the radius at every size; the Marker 0.5 px. Without it a 10 px Pencil line was 15.5 levels off
-the brush, with it 8.9, and a 100 px one went from 1.8 to 0.9. The Pixel Art Pen, whose edge has no part pixels, takes none.
+the brush, with it 8.9, and a 100 px one went from 1.8 to 0.9.
 
 ### `kSoftEdges`
 
