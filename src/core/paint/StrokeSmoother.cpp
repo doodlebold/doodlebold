@@ -58,7 +58,7 @@ StrokeSmoother::StrokeSmoother(int level, Ends ends) : m_events(eventsOfLevel(le
 
 std::vector<InputSample> StrokeSmoother::feed(const InputSample& sample) {
     const bool first = !std::exchange(m_sawFirst, true);
-    if (first && sample.pressure < kLandingPressure) {
+    if (first && sample.pressure < kLandingPressure && !m_ends.startsLight) {
         m_landing = sample;
         return {};
     }
@@ -88,6 +88,10 @@ std::vector<InputSample> StrokeSmoother::finish() {
 // way to where the pen lifted.
 std::vector<InputSample> StrokeSmoother::restOfThePath() {
     std::vector<InputSample> rest;
+    if (m_furthest < m_ends.dotReach) {
+        m_last.pressure = m_firmest;
+        return {m_last};
+    }
     if (m_ends.liftAtZero && sensesPressureFrom(m_last))
         m_last.pressure = 0.0;
     if (caughtUp())
@@ -107,6 +111,8 @@ void StrokeSmoother::start(const InputSample& sample) {
     m_last = sample;
     const double pressure = atFullPressure(sample.kind) ? 1.0 : 0.0;
     m_eventsSoFar = 0;
+    m_landedAt = sample.pos;
+    m_furthest = m_firmest = 0.0;
     m_places.assign(static_cast<std::size_t>(m_events), sample.pos);
     m_pressures.assign(static_cast<std::size_t>(m_events), pressure);
     m_out = {sample.pos.x(), sample.pos.y(), pressure};
@@ -126,6 +132,8 @@ StrokeSmoother::Point StrokeSmoother::averaged() const {
 
 // A plain average of the last few events, then at the strong levels a second stage that follows it, fed back on itself.
 InputSample StrokeSmoother::smoothed(const InputSample& sample) {
+    m_furthest = std::max(m_furthest, maths::hypot(sample.pos.x() - m_landedAt.x(), sample.pos.y() - m_landedAt.y()));
+    m_firmest = std::max(m_firmest, sample.pressure);
     m_places.push_back(sample.pos);
     if (m_places.size() > static_cast<std::size_t>(m_events))
         m_places.pop_front();
@@ -138,9 +146,7 @@ InputSample StrokeSmoother::smoothed(const InputSample& sample) {
     out.pos = QPointF(m_out.x, m_out.y);
     out.pressure = m_out.pressure;
     ++m_eventsSoFar;
-    if (m_ends.pressureAsGiven)
-        out.pressure = atFullPressure(sample.kind) ? 1.0 : sample.pressure;
-    else if (sensesPressureFrom(sample))
+    if (sensesPressureFrom(sample))
         out.pressure *= startEase();
     return out;
 }

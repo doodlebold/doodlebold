@@ -39,35 +39,24 @@ between, and they never go closer than this, which bounds how many a steep fade 
 
 **How it was chosen.** Not recorded.
 
-## The Pixel Art Pen's whole-pixel widths
+## The Pixel Pen's walk
 
-The Pixel Art Pen's width is the size in whole pixels, never under one, times the pressure's share, to the nearest whole pixel,
-halves up (`StampTip::wholePixels`). With its size pressure off the share is 1, so it is the size in whole pixels at any pressure.
-With it on, Min Size and the Size sensitivity come in through that share, as on the other pens, and a width of 0 lays nothing, not
-even the pixel under the pen. The Stabilizer smooths the pen's place but then leaves its pressure as given
-(`StrokeSmoother::Ends::pressureAsGiven`), so a tap is as wide as the pen pressed.
+The Pixel Pen's tips (`StampTip::hard`) don't go by the other tools' spacing. `StampWalk::walkPixels` goes along each straight piece of the
+path and hands the tips it passes to `PixelLine`: [pixel-line.md](pixel-line.md) says what they are and which are laid.
 
-### `kToPixelCentre`
+### `kPlacesInPixel`
 
-**What it does.** In px: each stamp of a whole-pixel width is centred on the pixel under the pen, this far in from its top left
-corner, wherever in that pixel the pen is. So the tip at each width is the same whole pixels anywhere: 3 px is 3 × 3 with the pen on
-a pixel's corner too, where a disc centred on the pen would be 2 × 2.
+**What it does.** The walk looks at this many places in each pixel of the longer way. A regular tip goes at one of them, the pixel's middle
+or, for an even width, its edge. A tip at the pen's exact place goes at each, up to `kCloseRadius`.
 
-**How it was chosen.** Half a pixel is a pixel's centre. On the reference's diagonal ramp, the one stroke off the pixel grid, centring
-on the pen left the line thinner than the reference's (at 20 px 52 pixels only ours and 365 only the reference's), centring on the pixel
-under it a little fuller (187 and 76); at 8 px 63 / 268 against 217 / 38. Neither matches it; this one keeps every tip whole.
+**How it was chosen.** An eighth of a pixel keeps the dip between two of the thinnest exact tips under `kRimSpare`: 0.0026 px. A power of
+two, so every place is exact.
 
-### `kEvenWidthShift`
+### `kOnPlace`
 
-**What it does.** In px: a stamp of an even whole-pixel width sits this far right of the pixel's centre and this far down, on its
-corner, so it covers its own width of whole pixels across, as an odd width does centred: 8 px is 8 × 8 with its corners cut, 52
-pixels, not 9 wide.
+**What it does.** In places: a sample this near one is on it, so rounding never drops a pixel where two pieces of the path meet.
 
-**How it was chosen.** Half a pixel is what puts an even disc on a corner. Right and down is the reference's: on its horizontal ramp
-each odd-to-even step adds a row below, and its even taps' boxes reach a pixel further right and down than up and left. With it, the
-reference's ramp strokes at 1, 3, 8 and 20 px, and 20 px at Min Size 50, step at the same pressures to within 0.002, and its taps at
-8 and 20 px are the same pixels. With the size pressure off, until 2026-12-16 every disc was centred on the pen with nothing of
-this, so on a line through pixel centres 8 px was 9 wide with dotted outer rows; now it is 8 wide, as the reference's.
+**How it was chosen.** Far above a canvas position's rounding and far below anything seen.
 
 ## Skirts
 

@@ -2,6 +2,7 @@
 
 #include "core/document/LayerOps.h"
 #include "core/paint/StrokeMemory.h"
+#include "core/stroke/PixelLine.h"
 #include "core/stroke/TimingLog.h"
 
 #include <QCoreApplication>
@@ -18,14 +19,17 @@ constexpr std::int64_t kGiveBackFrom = std::int64_t(1) << 30;
 
 // The Pencil's line narrows to a point where the pen lifted as its pressure falls to 0, and every
 // other tool the engine paints ends the same way, its pressure easing out through the smoothing. The Marker's
-// pressure also falls a little slower than it rises. The Pixel Art Pen's width, with its size pressure on, steps in whole pixels at
-// the pen's own pressure (StampTip::wholePixels), with no taper at either end.
+// pressure also falls a little slower than it rises. The Pixel Pen's line starts on the pixel where the pen came down, and its dot is as
+// wide as the pen pressed.
 StrokeSmoother::Ends strokeEndsFor(const BrushSettings& settings) {
     if (!RebuiltStroke::canPaint(settings))
         return {};
-    if (settings.tool == ToolType::PixelArtPen && settings.pressureSize)
-        return {false, true};
-    return {true};
+    StrokeSmoother::Ends ends{.liftAtZero = true};
+    if (settings.tool == ToolType::PixelArtPen) {
+        ends.dotReach = kDotReach;
+        ends.startsLight = true;
+    }
+    return ends;
 }
 
 }

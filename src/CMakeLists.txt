@@ -110,6 +110,7 @@ add_library(doodlebold_core STATIC
   core/stroke/Bristles.cpp core/stroke/Bristles.h
   core/stroke/StampForm.cpp core/stroke/StampForm.h
   core/stroke/PressureCurve.cpp core/stroke/PressureCurve.h
+  core/stroke/PixelLine.cpp core/stroke/PixelLine.h
   core/stroke/StampTip.cpp core/stroke/StampTip.h
   core/stroke/DabTip.cpp core/stroke/DabTip.h
   # DabTip.cpp's parts, which it includes: listed so they show with it, not compiled on their own

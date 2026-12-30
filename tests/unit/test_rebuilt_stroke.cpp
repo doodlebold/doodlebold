@@ -1599,36 +1599,48 @@ int tapPixels(const BrushSettings& settings, double pressure, int stabilizer = 0
 
 }
 
-// The size times pressure, to the nearest whole pixel, halves up: each width from half a step below it.
-TEST(PixelArtPen, WidthStepsInWholePixels) {
+// The size times pressure, at the pen's exact place: along pixel middles it widens on both sides at once, so it's odd until full pressure.
+TEST(PixelArtPen, WidthGrowsOnBothSides) {
     const auto width = [](int size, double pressure) {
         Document doc(QSize(200, 80), Qt::white);
         drawPixelArtAt(doc, pixelArtOnPressure(size), pressure);
-        return widthAt(doc, 100);
+        const int wide = widthAt(doc, 100);
+        if (pressure < 1.0) {
+            for (int out = 0; out <= wide / 2; ++out) {
+                EXPECT_GT(alphaAt(doc, 100, 40 - out), 0) << size << " at " << pressure << ", " << out << " above";
+                EXPECT_GT(alphaAt(doc, 100, 40 + out), 0) << size << " at " << pressure << ", " << out << " below";
+            }
+        }
+        return wide;
     };
     EXPECT_EQ(width(30, 0.2), 1) << "3 px: 0.6";
-    EXPECT_EQ(width(30, 0.5), 2) << "3 px: 1.5";
+    EXPECT_EQ(width(30, 0.6), 1) << "3 px: 1.8";
     EXPECT_EQ(width(30, 0.9), 3) << "3 px: 2.7";
     EXPECT_EQ(width(80, 0.07), 1) << "8 px: 0.56";
-    EXPECT_EQ(width(80, 0.3), 2) << "8 px: 2.4";
+    EXPECT_EQ(width(80, 0.3), 3) << "8 px: 2.4";
     EXPECT_EQ(width(80, 0.6), 5) << "8 px: 4.8";
-    EXPECT_EQ(width(80, 1.0), 8) << "8 px, full: an even width, on pixel corners, not 9";
-    EXPECT_EQ(width(200, 0.52), 10) << "20 px: 10.4";
+    EXPECT_EQ(width(80, 0.9), 7) << "8 px: 7.2";
+    EXPECT_EQ(width(80, 1.0), 8) << "8 px, full";
+    EXPECT_EQ(width(200, 0.52), 11) << "20 px: 10.4";
     EXPECT_EQ(width(200, 1.0), 20) << "20 px, full";
 }
 
-TEST(PixelArtPen, ALightTouchDrawsNothing) {
-    for (const auto& [size, pressure] : {std::pair{80, 0.06}, std::pair{200, 0.02}, std::pair{10, 0.45}}) {
+TEST(PixelArtPen, LightTouchKeepsOnePixel) {
+    for (const auto& [size, pressure] : {std::pair{80, 0.06}, std::pair{200, 0.01}, std::pair{10, 0.45}}) {
         Document doc(QSize(200, 80), Qt::white);
         drawPixelArtAt(doc, pixelArtOnPressure(size), pressure);
-        EXPECT_EQ(paintedPixels(doc), 0) << size << " at " << pressure << ": under half a pixel, at Min Size 0";
+        for (int x = 20; x <= 180; ++x)
+            EXPECT_EQ(widthAt(doc, x), 1) << size << " at " << pressure << ", x " << x;
     }
+    Document doc(QSize(200, 80), Qt::white);
+    drawPixelArtAt(doc, pixelArtOnPressure(80), 0.0);
+    EXPECT_EQ(paintedPixels(doc), 0) << "a pen that doesn't press";
 }
 
 TEST(PixelArtPen, MinSizeKeepsAWidth) {
     Document doc(QSize(200, 80), Qt::white);
     drawPixelArtAt(doc, pixelArtOnPressure(200, 50), 0.04);
-    EXPECT_EQ(widthAt(doc, 100), 10) << "20 px at Min Size 50: 10 px kept at the lightest touch";
+    EXPECT_EQ(widthAt(doc, 100), 11) << "20 px at Min Size 50: 10.4 px at the lightest touch";
 }
 
 TEST(PixelArtPen, SizeSensitivityApplies) {
@@ -1656,25 +1668,27 @@ TEST(PixelArtPen, EdgesStayHardWithPressure) {
     EXPECT_LT(widthAt(doc, 100), widthAt(doc, 170));
 }
 
-// A tap is the pen's whole-pixel tip at the width it pressed: 8 px at 0.6 is the 5 px disc, at full the 8 px one on pixel corners.
-TEST(PixelArtPen, TapsAreItsWholePixelTips) {
+// A tap is the regular tip at the width it pressed: 8 px at 0.6 is the 5 px disc, at full the 8 px one on pixel corners.
+TEST(PixelArtPen, TapsAreRegularTips) {
     const BrushSettings settings = pixelArtOnPressure(80);
-    EXPECT_EQ(tapPixels(settings, 0.02), 0);
+    EXPECT_EQ(tapPixels(settings, 0.0), 0);
+    EXPECT_EQ(tapPixels(settings, 0.02), 1);
     EXPECT_EQ(tapPixels(settings, 0.1), 1);
     EXPECT_EQ(tapPixels(settings, 0.3), 4) << "2 px: 2 x 2";
     EXPECT_EQ(tapPixels(settings, 0.6), 21);
     EXPECT_EQ(tapPixels(settings, 1.0), 52) << "8 x 8 with its corners cut";
 }
 
-// The Stabilizer smooths the pen's place but not its pressure here: a tap keeps its width, and a line its width to its start.
-TEST(PixelArtPen, StabilizerKeepsTheWidth) {
+// The Stabilizer smooths a line's width with its place, so it widens from a fine start, but a tap keeps the width it pressed.
+TEST(PixelArtPen, StabilizerSmoothsTheWidth) {
     constexpr int kStabilizer = 3;
     EXPECT_EQ(tapPixels(pixelArtOnPressure(80), 1.0, kStabilizer), 52);
     EXPECT_EQ(tapPixels(pixelArtOnPressure(80), 0.6, kStabilizer), 21);
     Document doc(QSize(200, 80), Qt::white);
-    drawPixelArtAt(doc, pixelArtOnPressure(80), 0.5, {}, kStabilizer);
-    EXPECT_EQ(widthAt(doc, 22), 4);
-    EXPECT_EQ(widthAt(doc, 100), 4);
+    drawPixelArtAt(doc, pixelArtOnPressure(80), 0.6, {}, kStabilizer);
+    EXPECT_LT(widthAt(doc, 22), 5);
+    EXPECT_EQ(widthAt(doc, 100), 5);
+    EXPECT_LT(widthAt(doc, 178), 5);
 }
 
 // The tip at each width is the same whole pixels wherever in a pixel the pen is: on its corner, or anywhere inside it.
