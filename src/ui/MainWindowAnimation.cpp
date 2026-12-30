@@ -76,6 +76,7 @@ void MainWindow::buildTimeline() {
     m_files->setAnimationOpener([this](const QString& path) { return m_animation->newFromFile(path); });
     connect(m_animation, &AnimationController::timelineShownChanged, this, &MainWindow::setTimelineShown);
     connect(m_animation, &AnimationController::playingChanged, this, &MainWindow::greyLayersOnBlock);
+    connect(m_animation, &AnimationController::soundSilent, this, &MainWindow::offerSoundSetUp);
     connect(panel, &TimelinePanel::selectionChanged, this, &MainWindow::updateFrameStatus);
     connect(panel, &TimelinePanel::selectionChanged, this, &MainWindow::updateCommandStates);  // one frame or several
     // While frames are chosen in the timeline the keys are theirs, so the current layer looks less chosen; Copy, Cut and Paste
@@ -115,6 +116,17 @@ void MainWindow::refusePainting(EditError why) {
                               if (doc && doc == m_tabs->currentDocument())
                                   m_animation->openComposite(on.id, on.beat);
                           });
+}
+
+void MainWindow::offerSoundSetUp() {
+    const auto setUp = [this] {
+        m_animation->stop();
+        if (m_timelapse->tools(true, FfmpegUse::PlayingSound))
+            m_animation->ffmpegSetUp();
+    };
+    // Once the press is over: the question waits for its answer, and the message is deleted meanwhile, with its button.
+    m_toasts->showMessage(tr("The sound is silent because FFmpeg isn't set up."), tr("Set Up …"),
+                          [this, setUp] { QMetaObject::invokeMethod(this, setUp, Qt::QueuedConnection); });
 }
 
 void MainWindow::registerAnimationCommands() {

@@ -1,3 +1,4 @@
+#include "ExportTestSupport.h"
 #include "FfmpegTestSupport.h"
 #include "GifTestSupport.h"
 #include "ImageReaderSpy.h"
@@ -8,8 +9,14 @@
 #include "core/io/FileError.h"
 #include "core/io/FileLimits.h"
 
+#include <QFileInfo>
 #include <QImageReader>
+#include <QRandomGenerator>
 #include <QTemporaryDir>
+
+#ifndef Q_OS_WIN
+#include <unistd.h>
+#endif
 
 #include <gtest/gtest.h>
 
@@ -557,3 +564,114 @@ TEST(AnimationGif, CancelStopsTheExportAndLeavesNoFile) {
     EXPECT_TRUE(done.cancelled);
     EXPECT_FALSE(QFile::exists(out));
 }
+
+namespace {
+
+constexpr QSize kNoiseSize(64, 48);  // its GIF is some kilobytes, past what ffmpegOnAFullDisk lets through
+
+// A GIF of two pictures of noise exported over `output`.
+AnimationExportResult exportNoiseOver(const FfmpegTools& tools, const QString& output, const VideoProgress& progress = {}) {
+    GifExportPlan plan;
+    plan.size = kNoiseSize;
+    plan.pictures = {{0, 10}, {1, 10}};
+    QTemporaryDir work;
+    return exportGif(
+        tools, plan, {}, output, work.path(),
+        [](int beat) {
+            QImage noise(kNoiseSize, QImage::Format_RGB32);
+            QRandomGenerator random(static_cast<quint32>(beat + 1));
+            random.fillRange(reinterpret_cast<quint32*>(noise.bits()), noise.width() * noise.height());
+            return noise;
+        },
+        progress);
+}
+
+}
+
+TEST(GifOverAFile, GoodExportReplacesIt) {
+    const auto& tools = test::systemFfmpeg();
+    if (!tools)
+        GTEST_SKIP() << "no FFmpeg on this machine";
+    for (const QString& name : test::namesToReplace(QStringLiteral(".gif"))) {
+        const test::OldFile old(name);
+        const auto done = exportNoiseOver(*tools, old.path());
+        ASSERT_TRUE(done.ok) << name.toStdString() << ": " << done.error.toStdString();
+        const auto info = readGifInfo(old.path());
+        ASSERT_TRUE(info) << name.toStdString();
+        EXPECT_EQ(info.value().pictureCount(), 2);
+        EXPECT_TRUE(old.alone()) << name.toStdString();
+    }
+}
+
+#ifndef Q_OS_WIN
+TEST(GifOverAFile, CancelKeepsIt) {
+    QTemporaryDir programs;
+    const test::StoppingFfmpeg ffmpeg(programs.path(), test::StoppingFfmpeg::kNeverEnds);
+    const test::OldFile old(QStringLiteral("old.gif"));
+    const auto done = exportNoiseOver(ffmpeg.tools(), old.path(), [&](int, int) { return !ffmpeg.wrote(); });
+    EXPECT_TRUE(done.cancelled);
+    EXPECT_FALSE(done.ok);
+    EXPECT_TRUE(old.untouched());
+    EXPECT_TRUE(old.alone());
+}
+
+TEST(GifOverAFile, FailedFfmpegKeepsIt) {
+    for (const char* stop : {test::StoppingFfmpeg::kFails, test::StoppingFfmpeg::kIsKilled}) {
+        QTemporaryDir programs;
+        const test::StoppingFfmpeg ffmpeg(programs.path(), stop);
+        const test::OldFile old(QStringLiteral("old.gif"));
+        const auto done = exportNoiseOver(ffmpeg.tools(), old.path());
+        EXPECT_TRUE(ffmpeg.wrote()) << stop;
+        EXPECT_FALSE(done.ok) << stop;
+        EXPECT_FALSE(done.cancelled) << stop;
+        EXPECT_TRUE(old.untouched()) << stop;
+        EXPECT_TRUE(old.alone()) << stop;
+    }
+}
+
+TEST(GifOverAFile, FullDiskKeepsIt) {
+    const auto& tools = test::systemFfmpeg();
+    if (!tools)
+        GTEST_SKIP() << "no FFmpeg on this machine";
+    QTemporaryDir programs;
+    const test::OldFile old(QStringLiteral("old.gif"));
+    const auto done = exportNoiseOver(test::ffmpegOnAFullDisk(*tools, programs.path()), old.path());
+    EXPECT_FALSE(done.ok);
+    EXPECT_FALSE(done.error.isEmpty());
+    EXPECT_TRUE(old.untouched());
+    EXPECT_TRUE(old.alone());
+}
+
+TEST(GifOverAFile, ReadOnlyFileIsRefused) {
+    if (::geteuid() == 0)
+        GTEST_SKIP() << "root writes a read-only file";
+    const auto& tools = test::systemFfmpeg();
+    if (!tools)
+        GTEST_SKIP() << "no FFmpeg on this machine";
+    const test::OldFile old(QStringLiteral("old.gif"));
+    ASSERT_TRUE(QFile::setPermissions(old.path(), QFile::ReadOwner));
+    const auto done = exportNoiseOver(*tools, old.path());
+    EXPECT_FALSE(done.ok);
+    EXPECT_FALSE(done.error.isEmpty());
+    EXPECT_TRUE(old.untouched());
+    EXPECT_TRUE(old.alone());
+}
+
+TEST(GifOverAFile, LinkAndPermissionsStay) {
+    const auto& tools = test::systemFfmpeg();
+    if (!tools)
+        GTEST_SKIP() << "no FFmpeg on this machine";
+    const test::OldFile old(QStringLiteral("old.gif"));
+    const QFile::Permissions chosen = QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup;
+    ASSERT_TRUE(QFile::setPermissions(old.path(), chosen));
+    QTemporaryDir links;
+    const QString link = links.filePath(QStringLiteral("link.gif"));
+    ASSERT_TRUE(QFile::link(old.path(), link));
+    const auto done = exportNoiseOver(*tools, link);
+    ASSERT_TRUE(done.ok) << done.error.toStdString();
+    EXPECT_TRUE(QFileInfo(link).isSymLink());
+    EXPECT_TRUE(readGifInfo(old.path())) << "the file the link names is the one written";
+    EXPECT_EQ(QFile::permissions(old.path()) & ~(QFile::ReadUser | QFile::WriteUser | QFile::ExeUser), chosen);
+    EXPECT_TRUE(old.alone());
+}
+#endif

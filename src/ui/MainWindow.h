@@ -329,6 +329,8 @@ private:
     bool worksWhileAStrokePaints(const QWidget* widget) const;
     void showError(const QString& text);
     void refusePainting(EditError why);
+    // Played without its sound: the message offers to set FFmpeg up.
+    void offerSoundSetUp();
     // A plugin the last crash was in waits for the user's say; one not seen before (or changed) is offered.
     void askAboutPlugins();
     void withCanvas(const std::function<void(CanvasView*)>& f);
