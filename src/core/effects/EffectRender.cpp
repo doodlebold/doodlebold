@@ -450,8 +450,10 @@ void EffectRenderer::coverageRow(int y, int x0, std::uint16_t* out) const {
 
 TilePtr EffectRenderer::finish(TileCoord c, float* effect) const {
     const TilePtr before = m_source.pixels.tileShared(c.x, c.y);
+    // The layer's own pixels, not the grid's: off the canvas the grid gives the border carried on, which would be written there.
     auto old = std::make_unique<Patch>();
-    m_grid->read(c.pixelRect(), old->data());
+    if (before)
+        std::ranges::transform(before->px, old->begin(), [](Channel v) { return v * kChannelToFloat; });
     if (m_source.keepAlpha)
         for (int i = 0; i < kTilePixels; ++i)
             put(effect, i, premultiplied(straight(at(effect, i)), (*old)[static_cast<std::size_t>(i * 4 + 3)]));
