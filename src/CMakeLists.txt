@@ -154,6 +154,7 @@ add_library(doodlebold_core STATIC
   core/timelapse/TimelapseReplay.cpp core/timelapse/TimelapseReplay.h
   core/ffmpeg/ExternalProcess.cpp core/ffmpeg/ExternalProcess.h
   core/ffmpeg/Ffmpeg.cpp core/ffmpeg/Ffmpeg.h
+  core/ffmpeg/FfmpegOutput.cpp core/ffmpeg/FfmpegOutput.h
   core/ffmpeg/FrameEncoder.cpp core/ffmpeg/FrameEncoder.h
   core/view/MipmapChain.cpp core/view/MipmapChain.h
   core/view/ViewNavigator.cpp core/view/ViewNavigator.h
