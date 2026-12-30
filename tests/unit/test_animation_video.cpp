@@ -177,8 +177,10 @@ int composedByExport(const Document& doc, qint64 keptBytes = kKeptPictureBytes) 
     program.close();
     program.setPermissions(program.permissions() | QFileDevice::ExeOwner | QFileDevice::ExeUser);
     int composed = 0, told = 0;
+    EncodeSettings settings;
+    settings.output = dir.filePath(QStringLiteral("a.mp4"));
     const AnimationExportResult done = exportAnimation(
-        tools, planAnimationExport(doc.animation(), doc.size()), {}, {},
+        tools, planAnimationExport(doc.animation(), doc.size()), settings, {},
         [&](int beat) {
             ++composed;
             return animation_ops::exportedBeat(doc.state(), beat);

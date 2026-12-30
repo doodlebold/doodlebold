@@ -3,7 +3,6 @@
 #include "core/ffmpeg/ExternalProcess.h"
 
 #include <QCoreApplication>
-#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -119,14 +118,21 @@ bool FrameEncoder::start(const EncodeSettings& settings, const AudioPlan& audio)
         m_error = QCoreApplication::translate("FramePipes", "This FFmpeg has no H.264 or MPEG-4 encoder.");
         return false;
     }
+    m_output.emplace(settings.output);
+    if (!m_output->open(&m_error)) {
+        m_output.reset();
+        return false;
+    }
+    m_settings.output = m_output->path();
     m_process = std::make_unique<QProcess>();
     m_process->setProgram(m_tools.ffmpeg);
-    m_process->setArguments(encoderArguments(settings, audio, encoder));
+    m_process->setArguments(encoderArguments(m_settings, audio, encoder));
     m_process->setStandardOutputFile(QProcess::nullDevice());
     m_process->start(QIODevice::WriteOnly);
     if (!m_process->waitForStarted(FfmpegLocator::kTimeoutMs)) {
         m_error = QCoreApplication::translate("FramePipes", "FFmpeg could not be started.");
         m_process = nullptr;
+        m_output.reset();
         return false;
     }
     return true;
@@ -167,9 +173,9 @@ bool FrameEncoder::finish() {
     if (!done)
         m_process->kill();
     m_process = nullptr;
-    if (!ok)
-        QFile::remove(m_settings.output);
-    return ok;
+    const bool inPlace = ok && m_output->finish(&m_error);
+    m_output.reset();
+    return inPlace;
 }
 
 void FrameEncoder::cancel() {
@@ -178,7 +184,7 @@ void FrameEncoder::cancel() {
         m_process->waitForFinished(2000);
         m_process = nullptr;
     }
-    QFile::remove(m_settings.output);
+    m_output.reset();
 }
 
 Result<double, QString> probeSoundDuration(const FfmpegTools& tools, const QString& file) {
