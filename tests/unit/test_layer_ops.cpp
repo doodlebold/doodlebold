@@ -509,6 +509,74 @@ TEST(LayerOpsSeveralLayers, DeleteRefusesToLeaveOnlyFolders) {
     EXPECT_EQ(doc.layers().layerCount(), 3);
 }
 
+namespace {
+
+constexpr QSize kBehindCanvas(300, 200);
+
+// Black from clear at the left to solid at the right, over the canvas's upper rows; nothing below them.
+DocumentState softPaint() {
+    DocumentState s;
+    s.layers = LayerStack(kBehindCanvas);
+    s.current = s.layers.insert(s.layers.makeRaster(s.layers.nextLayerName()), kNoLayer, -1);
+    for (int x = 0; x < kBehindCanvas.width(); ++x)
+        s.layers.find(s.current)->pixels.fill(QRect(x, 0, 1, 100), QColor(0, 0, 0, std::min(255, x)));
+    return s;
+}
+
+// Soft all over its edges, whole tiles inside.
+SelectionMask softArea() {
+    return selection::rectangle(kBehindCanvas, QRectF(10.25, 5.5, 280.5, 188.25), true);
+}
+
+}
+
+// What shows is what would show with the colour on a layer of its own below: the paint keeps its look.
+TEST(LayerOps, FillBehindKeepsThePaint) {
+    DocumentState s = softPaint();
+    TiledImage& pixels = s.layers.find(s.current)->pixels;
+    const TiledImage before = pixels;
+    const SelectionMask area = softArea();
+    ASSERT_TRUE(layer_ops::fillBehind(s, s.current, Qt::red, area));
+    for (int y = 0; y < kBehindCanvas.height(); y += 7)
+        for (int x = 0; x < kBehindCanvas.width(); ++x) {
+            const auto was = before.pixel(x, y), is = pixels.pixel(x, y);
+            const int shown = mulChannel(area.at(x, y), kChannelOne - was[3]);
+            ASSERT_EQ(is[0], was[0] + shown) << x << "," << y;
+            ASSERT_EQ(is[1], was[1]) << x << "," << y;
+            ASSERT_EQ(is[2], was[2]) << x << "," << y;
+            ASSERT_EQ(is[3], was[3] + shown) << x << "," << y;
+        }
+}
+
+TEST(LayerOps, FillBehindOverNothingIsFill) {
+    const QColor colour(40, 90, 200, 160);
+    DocumentState behind = softPaint(), plain = softPaint();
+    for (DocumentState* s : {&behind, &plain})
+        s->layers.find(s->current)->pixels.clear();
+    ASSERT_TRUE(layer_ops::fillBehind(behind, behind.current, colour, softArea()));
+    plain.selection = softArea();
+    ASSERT_TRUE(layer_ops::fill(plain, plain.current, colour));
+    const TiledImage &got = behind.layers.find(behind.current)->pixels, &expected = plain.layers.find(plain.current)->pixels;
+    ASSERT_EQ(got.tileCount(), expected.tileCount());
+    for (const auto& [coord, tile] : expected.tiles()) {
+        ASSERT_TRUE(got.tile(coord.x, coord.y));
+        EXPECT_EQ(got.tile(coord.x, coord.y)->px, tile->px) << coord.x << "," << coord.y;
+    }
+    EXPECT_TRUE(got.tile(1, 1) == got.tile(2, 1)) << "whole tiles share one";
+}
+
+TEST(LayerOps, FillBehindNothingToShow) {
+    DocumentState s = softPaint();
+    LayerNode* n = s.layers.find(s.current);
+    const SelectionMask solidPart = selection::rectangle(kBehindCanvas, QRectF(256, 0, 40, 90), false);
+    EXPECT_EQ(layer_ops::fillBehind(s, s.current, Qt::red, solidPart).error(), EditError::NoChange) << "behind solid paint";
+    EXPECT_EQ(layer_ops::fillBehind(s, s.current, Qt::transparent, softArea()).error(), EditError::NoChange);
+    n->props.preserveOpacity = true;
+    EXPECT_EQ(layer_ops::fillBehind(s, s.current, Qt::red, softArea()).error(), EditError::NoChange);
+    n->props.locked = true;
+    EXPECT_EQ(layer_ops::fillBehind(s, s.current, Qt::red, softArea()).error(), EditError::LayerLocked);
+}
+
 // A fill through a selection lays the same pixels as the plain fill of the selected rectangle, over paint and over nothing: where a
 // tile is wholly selected the colour itself goes in, as one tile shared by every such place.
 TEST(LayerOps, SelectionFillIsPlain) {

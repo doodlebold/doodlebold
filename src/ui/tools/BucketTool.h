@@ -10,7 +10,8 @@ namespace doodlebold {
 // pixel may be and still count as transparent.
 selection::WandOptions bucketSearch(const BucketSettings& b);
 
-// The Bucket: a click fills the area around it with the main colour, as one undo step. Inside a selection the fill
+// The Bucket: a click fills the area around it with the main colour, as one undo step, behind the layer's own paint in Enclosed
+// Transparent Area and in its place in the other modes. Inside a selection the fill
 // stays inside it, unless Ignore Existing Selection is on.
 class BucketTool : public CanvasTool {
 public:

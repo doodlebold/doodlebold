@@ -39,8 +39,13 @@ QCheckBox* check(QVBoxLayout* into, const QString& text, const char* name, const
     return c;
 }
 
+struct BarRow {
+    QLabel* label;
+    ValueBar* bar;
+};
+
 // A label and its bar on one row; `label` is the label's width, so the bars start in line.
-ValueBar* barRow(QVBoxLayout* into, const QString& text, const char* name, int max, const QString& suffix, int label, const QString& tip) {
+BarRow barRow(QVBoxLayout* into, const QString& text, const char* name, int max, const QString& suffix, int label, const QString& tip) {
     auto* row = new QHBoxLayout;
     row->setSpacing(Theme::kPanelColumnGap);
     auto* l = new QLabel(text, into->parentWidget());
@@ -54,9 +59,8 @@ ValueBar* barRow(QVBoxLayout* into, const QString& text, const char* name, int m
     row->addWidget(l);
     row->addWidget(bar, 1);
     into->addLayout(row);
-    return bar;
+    return {l, bar};
 }
-
 }
 
 BucketPanel::BucketPanel(ToolBox* tools, QWidget* parent) : QWidget(parent), m_tools(tools) {
@@ -68,8 +72,7 @@ BucketPanel::BucketPanel(ToolBox* tools, QWidget* parent) : QWidget(parent), m_t
     root->addWidget(components::sectionHeading(tr("Selection Mode"), this));
     m_modes = new QButtonGroup(this);
     radio(m_modes, root, tr("Enclosed Transparent Area"), "bucket_enclosed", int(WandMode::EnclosedTransparent),
-          tr("Fills the see-through area around the click, up to the lines that close it in, and a little under their soft "
-             "edges."));
+          tr("Fills the see-through area around the click, up to the lines that close it in, and behind their soft edges."));
     radio(m_modes, root, tr("Similar Colored Area"), "bucket_similar", int(WandMode::SimilarColour),
           tr("Fills the connected area around the click whose colour is close to the clicked pixel's."));
     radio(m_modes, root, tr("All Similar Colored Pixels"), "bucket_allSimilar", int(WandMode::AllSimilar),
@@ -78,10 +81,13 @@ BucketPanel::BucketPanel(ToolBox* tools, QWidget* parent) : QWidget(parent), m_t
     const int label = std::max(fontMetrics().horizontalAdvance(thresholdText), fontMetrics().horizontalAdvance(gapText));
     m_threshold = barRow(root, thresholdText, "bucketThresholdBar", 255, {}, label,
                          tr("How far a colour may differ from the clicked one and still be filled, from 0 (the same colour "
-                            "only) to 255. For a transparent area, how solid a pixel may be and still count as see-through."));
-    m_gap = barRow(root, gapText, "bucketGapBar", 100, tr(" px"), label,
-                   tr("Gaps in the lines up to about this wide count as closed, so the fill doesn't leak out. From 0 to "
-                      "100 px; 0 closes none."));
+                            "only) to 255. For a transparent area, how solid a pixel may be and still count as see-through."))
+                      .bar;
+    const BarRow gap = barRow(root, gapText, "bucketGapBar", 100, tr(" px"), label,
+                              tr("Gaps in the lines up to about this wide count as closed, so the fill doesn't leak out. From 0 to "
+                                 "100 px; 0 closes none."));
+    m_gap = gap.bar;
+    m_gapLabel = gap.label;
 
     root->addSpacing(Theme::kPanelSectionGap - Theme::kPanelRowGap);  // the sections' gap
     root->addWidget(components::sectionHeading(tr("Selection Source"), this));
@@ -125,6 +131,9 @@ void BucketPanel::sync() {
         button->setChecked(true);
     m_threshold->setValue(b.colourThreshold);
     m_gap->setValue(b.gapTolerance);
+    const bool closesGaps = b.mode != WandMode::AllSimilar;  // joined or not, no gap matters
+    m_gap->setEnabled(closesGaps);
+    m_gapLabel->setEnabled(closesGaps);
     if (QAbstractButton* button = m_source->button(b.mergedSource ? 1 : 0))
         button->setChecked(true);
     m_antialias->setChecked(b.antialias);

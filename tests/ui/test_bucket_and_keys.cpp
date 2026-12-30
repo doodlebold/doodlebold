@@ -141,9 +141,11 @@ TEST_F(BucketTest, PanelEditsTheTool) {
           "Gap Tolerance", "Selection Source", "Current Layer", "Merged Image", "Anti-Aliasing", "Ignore Existing Selection"})
         EXPECT_TRUE(texts.contains(QString::fromLatin1(text))) << text;
 
-    child<QRadioButton>(panel.bucketPanel(), "bucket_allSimilar")->click();
     child<ValueBar>(panel.bucketPanel(), "bucketThresholdBar")->setValue(70);
     child<ValueBar>(panel.bucketPanel(), "bucketGapBar")->setValue(5);
+    EXPECT_TRUE(child<ValueBar>(panel.bucketPanel(), "bucketGapBar")->isEnabled());
+    child<QRadioButton>(panel.bucketPanel(), "bucket_allSimilar")->click();
+    EXPECT_FALSE(child<ValueBar>(panel.bucketPanel(), "bucketGapBar")->isEnabled()) << "it closes no gaps there";
     child<QRadioButton>(panel.bucketPanel(), "bucket_sourceCurrent")->click();
     child<QCheckBox>(panel.bucketPanel(), "bucketIgnoreSelectionCheck")->click();
     const BucketSettings& b = tools.settings().bucket;
@@ -159,6 +161,110 @@ TEST_F(BucketTest, PanelEditsTheTool) {
     EXPECT_TRUE(panel.preview()->isVisible());
     ASSERT_TRUE(tools.selectSlot(kBucketSlot).ok());
     EXPECT_TRUE(child<QRadioButton>(panel.bucketPanel(), "bucket_allSimilar")->isChecked()) << "the panel follows the tool";
+}
+
+// The wand's search: under a soft line to its darkest part, and changing a setting afterwards leaves the fill alone.
+TEST_F(BucketTest, FillsUnderSoftLines) {
+    BucketRig r;
+    constexpr int kFade[] = {60, 120, 180};  // the left wall's soft edge, more solid nearer the wall
+    for (int i = 0; i < 3; ++i)
+        r.doc.paintTarget(r.doc.currentLayerId()).value()->fill(QRect(44 - i, 32, 1, 56), QColor(0, 0, 0, kFade[i]));
+    ASSERT_TRUE(r.doc.addLayer());
+    r.setBucket([](BucketSettings& b) { b.mergedSource = true; });
+    r.click({80.5, 60.5});
+    for (int x = 42; x < 118; ++x)
+        EXPECT_EQ(r.pixel(x, 60), kRed) << x;
+    EXPECT_EQ(r.pixel(41, 60)[3], 0) << "not under the solid wall";
+    const int steps = r.doc.undoStack()->count();
+    r.setBucket([](BucketSettings& b) { b.mode = selection::WandMode::AllSimilar; });
+    QCoreApplication::processEvents();
+    EXPECT_EQ(r.doc.undoStack()->count(), steps);
+    EXPECT_EQ(r.pixel(10, 10)[3], 0);
+}
+
+namespace {
+
+constexpr int kSoftLeft = 42, kSoftWidth = 3;                        // px: columns beside the outline's left wall
+constexpr int kSoftness[kSoftWidth] = {180, 120, 60};                // of 255, from the wall on
+constexpr int kFaint = 20;                                           // of 255: a smudge under the threshold
+constexpr QPoint kSmudge(80, 40);
+
+// The outline with a soft edge inside its left wall and a faint smudge in the middle, all on the layer the Bucket fills.
+void softenOutline(BucketRig& r) {
+    TiledImage* pixels = r.doc.paintTarget(r.doc.currentLayerId()).value();
+    for (int i = 0; i < kSoftWidth; ++i)
+        pixels->fill(QRect(kSoftLeft + i, 32, 1, 56), QColor(0, 0, 0, kSoftness[i]));
+    pixels->fill(QRect(kSmudge, QSize(4, 4)), QColor(0, 0, 0, kFaint));
+    r.doc.notifyPixelsChanged(r.doc.currentLayerId(), r.doc.rect());
+}
+
+}
+
+// The lines' own layer: they look as they did, with the colour behind them.
+TEST_F(BucketTest, FillGoesBehindItsOwnLines) {
+    BucketRig r;
+    softenOutline(r);
+    const auto before = r.doc.currentLayer()->pixels;
+    r.setBucket([](BucketSettings& b) { b.colourThreshold = 2 * kFaint; });
+    r.click({80.5, 60.5});
+    const auto isOver = [&r](QPoint at, int solidity) {
+        EXPECT_EQ(r.pixel(at.x(), at.y()), (std::array<std::uint8_t, 4>{std::uint8_t(255 - solidity), 0, 0, 255}))
+            << at.x() << "," << at.y();
+    };
+    for (int i = 0; i < kSoftWidth; ++i)
+        isOver({kSoftLeft + i, 60}, kSoftness[i]);
+    isOver(kSmudge, kFaint);
+    isOver({41, 60}, 255);
+    EXPECT_EQ(r.pixel(80, 60), kRed);
+    ASSERT_TRUE(r.doc.undo().ok());
+    for (int y = 0; y < kDoc.height(); ++y)
+        for (int x = 0; x < kDoc.width(); ++x)
+            ASSERT_EQ(r.doc.currentLayer()->pixels.pixel(x, y), before.pixel(x, y)) << x << "," << y;
+}
+
+TEST_F(BucketTest, SimilarModesStillReplace) {
+    for (const selection::WandMode mode : {selection::WandMode::SimilarColour, selection::WandMode::AllSimilar}) {
+        BucketRig r;
+        softenOutline(r);
+        r.setBucket([mode](BucketSettings& b) {
+            b.mode = mode;
+            b.colourThreshold = 2 * kFaint;
+        });
+        r.click({80.5, 60.5});
+        EXPECT_EQ(r.pixel(kSmudge.x(), kSmudge.y()), kRed) << "mode " << int(mode);
+        r.setBucket([](BucketSettings& b) { b.colourThreshold = 0; });
+        r.tools.setColor(Qt::green);
+        r.click({80.5, 60.5});
+        EXPECT_EQ(r.pixel(80, 60), (std::array<std::uint8_t, 4>{0, 255, 0, 255})) << "solid paint is recoloured, mode " << int(mode);
+    }
+}
+
+TEST_F(BucketTest, PreserveOpacityAddsNoStep) {
+    BucketRig r;
+    softenOutline(r);
+    LayerProps props = r.doc.currentLayer()->props;
+    props.preserveOpacity = true;
+    ASSERT_TRUE(r.doc.setLayerProps(r.doc.currentLayerId(), props).ok());
+    const int steps = r.doc.undoStack()->count();
+    int messages = 0;
+    QObject::connect(&r.canvas, &CanvasView::message, [&messages] { ++messages; });
+    r.click({80.5, 60.5});
+    EXPECT_EQ(r.doc.undoStack()->count(), steps);
+    EXPECT_EQ(r.pixel(kSoftLeft, 60), (std::array<std::uint8_t, 4>{0, 0, 0, kSoftness[0]}));
+    EXPECT_EQ(messages, 0);
+}
+
+// The mode finds the area from the layers together, as the mask itself has nothing transparent.
+TEST_F(BucketTest, MaskIsStillReplaced) {
+    BucketRig r;
+    const LayerId layer = r.doc.currentLayerId();
+    ASSERT_TRUE(r.doc.addLayerMask(layer).ok());
+    r.tools.setColor(Qt::black);
+    r.click({80.5, 60.5});
+    const auto mask = r.doc.layerMask(layer);
+    ASSERT_TRUE(mask.ok());
+    EXPECT_EQ(mask.value().at(80, 60), 0) << "black hides";
+    EXPECT_EQ(mask.value().at(10, 10), kOne);
 }
 
 TEST_F(BucketTest, ClickFillsInOneStep) {

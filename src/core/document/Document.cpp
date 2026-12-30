@@ -636,8 +636,8 @@ template <typename Op> auto Document::apply(const QString& text, Op&& op, int me
     return result;
 }
 
-template <typename Op> EditResult<> Document::applySelection(const QString& text, Op&& op, StepChanges changes) {
-    return apply(text, std::forward<Op>(op), 0, kNoLayer, changes);
+template <typename Op> EditResult<> Document::applySelection(const QString& text, Op&& op, StepChanges changes, int mergeKey) {
+    return apply(text, std::forward<Op>(op), mergeKey, kNoLayer, changes);
 }
 
 EditResult<> Document::setBackground(const CanvasBackground& background) {
@@ -934,11 +934,13 @@ EditResult<> Document::fillLayer(LayerId id, const QColor& color) {
     });
 }
 
-EditResult<> Document::fillArea(LayerId id, const QColor& color, const SelectionMask& area) {
+EditResult<> Document::fillArea(LayerId id, const QColor& color, const SelectionMask& area, bool behind) {
     id = reachLayer(id);  // the current track's own, shown (reachLayer)
     if (area.isEmpty())
         return EditResult<>::failure(EditError::NoChange);
     return apply(tr("Bucket"), [&](DocumentState& s) {
+        if (behind && !(s.maskTarget && id == s.current))
+            return layer_ops::fillBehind(s, id, color, area);
         std::optional<SelectionMask> kept = std::exchange(s.selection, area);
         EditResult<> filled = s.maskTarget && id == s.current ? layer_ops::fillMask(s, id, color) : layer_ops::fill(s, id, color);
         s.selection = std::move(kept);
@@ -1001,9 +1003,10 @@ EditResult<> Document::invertSelection() {
     return applySelection(tr("Invert Selection"), [](DocumentState& s) { return selection_edits::invert(s); });
 }
 
-EditResult<> Document::setSelection(SelectionMask shape, selection::CombineMode mode, const QString& undoText) {
-    return applySelection(undoText.isEmpty() ? selectionText(mode) : undoText,
-                          [&](DocumentState& s) { return selection_edits::set(s, shape, mode); });
+EditResult<> Document::setSelection(SelectionMask shape, selection::CombineMode mode, const QString& undoText, int mergeKey) {
+    return applySelection(
+        undoText.isEmpty() ? selectionText(mode) : undoText, [&](DocumentState& s) { return selection_edits::set(s, shape, mode); },
+        StepChanges::Selection, mergeKey);
 }
 
 EditResult<> Document::dilateSelection(int pixels) {

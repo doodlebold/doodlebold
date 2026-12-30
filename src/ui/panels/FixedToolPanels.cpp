@@ -454,9 +454,10 @@ QWidget* FixedToolPanels::buildWand() {
                                  tr("Gaps in the lines up to about this wide count as closed, so the selection doesn't leak out. "
                                     "From 0 to 100 px; 0 closes none."),
                                  tr(" px"));
+    m_gapRow = gapRow.row;
     m_gapBar = gapRow.bar;
-    root->addWidget(gapRow.row);
-    alignLabels({m_transparencyRow, m_thresholdRow, gapRow.row});
+    root->addWidget(m_gapRow);
+    alignLabels({m_transparencyRow, m_thresholdRow, m_gapRow});
 
     addSectionBreak(root);
     root->addWidget(components::sectionHeading(tr("Source"), page));
@@ -649,6 +650,7 @@ void FixedToolPanels::sync() {
     m_transparencyBar->setValue(o.wand.transparencyRange);
     m_thresholdBar->setValue(o.wand.colourThreshold);
     m_gapBar->setValue(o.wand.gapTolerance);
+    m_gapRow->setEnabled(o.wand.mode != selection::WandMode::AllSimilar);  // joined or not, no gap matters
     if (QAbstractButton* b = m_wandSource->button(int(o.wand.source)))
         b->setChecked(true);
     m_wandAa->setChecked(o.wand.antialias);

@@ -61,6 +61,7 @@ add_executable(doodlebold_unit_tests
   unit/test_canvas_idle.cpp
   unit/test_selection.cpp
   unit/test_area_fill.cpp
+  unit/test_magic_wand.cpp
   unit/test_document_selection.cpp
   unit/test_selection_painting.cpp
   unit/test_selection_undo.cpp
