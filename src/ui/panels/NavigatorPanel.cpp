@@ -338,6 +338,7 @@ private:
 
 NavigatorPanel::NavigatorPanel(QWidget* parent) : QWidget(parent) {
     setObjectName(QStringLiteral("navigatorPanel"));
+    CanvasView::markMovesOnlyView(this);
 
     m_preview = new NavigatorPreview(this);
 

@@ -106,6 +106,7 @@ void QuickBar::populate(const Commands& c) {
     m_zoom->setMinimumContentsLength(7);
     m_zoom->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     m_zoom->setMaxVisibleItems(m_zoom->count());
+    CanvasView::markMovesOnlyView(m_zoom);
     addWidget(m_zoom);
     addButton(c.zoomOut, QStringLiteral(":/icons/zoom-out.svg"), tr("Zoom Out"));
     addButton(c.zoomIn, QStringLiteral(":/icons/zoom-in.svg"), tr("Zoom In"));
@@ -120,6 +121,7 @@ void QuickBar::populate(const Commands& c) {
     m_angle->setMinimumContentsLength(7);
     m_angle->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     m_angle->setMaxVisibleItems(m_angle->count());
+    CanvasView::markMovesOnlyView(m_angle);
     addWidget(m_angle);
     addButton(c.rotateCcw, QStringLiteral(":/icons/rotate-ccw.svg"), tr("Rotate View Counterclockwise"));
     addButton(c.rotateCw, QStringLiteral(":/icons/rotate-cw.svg"), tr("Rotate View Clockwise"));

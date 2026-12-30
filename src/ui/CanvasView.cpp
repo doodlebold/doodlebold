@@ -26,6 +26,8 @@
 #include <QLineEdit>
 #include <QMdiArea>
 #include <QMdiSubWindow>
+#include <QMenu>
+#include <QMenuBar>
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QLineF>
@@ -36,6 +38,7 @@
 #include <QPointingDevice>
 #include <QShortcutEvent>
 #include <QTabletEvent>
+#include <QToolButton>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -187,6 +190,17 @@ bool drawsLines(ToolType tool) {
 bool isRealMouse(const QMouseEvent* e) {
     const QPointingDevice* d = e->pointingDevice();
     return !d || d->type() == QInputDevice::DeviceType::Mouse || d->type() == QInputDevice::DeviceType::TouchPad;
+}
+
+constexpr const char* kMovesOnlyView = "movesOnlyView";  // the property CanvasView::markMovesOnlyView sets
+
+// Whether `used`, or what it's part of, is marked so. A tool bar's button is its command's.
+bool movesOnlyView(const QObject* used) {
+    if (const auto* button = qobject_cast<const QToolButton*>(used); button && button->defaultAction())
+        used = button->defaultAction();
+    while (used && !used->property(kMovesOnlyView).toBool())
+        used = used->parent();
+    return used != nullptr;
 }
 
 }
@@ -354,6 +368,8 @@ ViewNavigator CanvasView::navigator() const {
 }
 
 void CanvasView::viewWasChanged() {
+    if (m_shapeTool)
+        m_shapeTool->followView(widgetToDoc());
     emit viewChanged();
     update();
 }
@@ -1146,7 +1162,7 @@ bool CanvasView::snapHeldStroke() {
     if (!shape)
         return false;
     m_shapeTool = std::make_unique<QuickShapeTool>(asHost(), *shape, [this] { shapeChanged(); });
-    m_shapeTool->edit().beginHold(samples.back().pos);
+    m_shapeTool->beginHold(samples.back().pos, docToWidget().map(samples.back().pos));
     m_shapeMoved = false;
     m_shapeRepaintCost = std::numeric_limits<qint64>::max();  // not known before the brush has painted it once
     startGlide(m_stroke.paintedPath());
@@ -1156,10 +1172,11 @@ bool CanvasView::snapHeldStroke() {
 
 // The first few pixels are the hand trembling, not a wish to resize.
 void CanvasView::moveHeldShape(const InputSample& s) {
-    if (!m_shapeMoved && QLineF(docToWidget().map(s.pos), m_stillAt).length() <= kShapeStillPx)
+    const QPointF at = docToWidget().map(s.pos);
+    if (!m_shapeMoved && QLineF(at, m_stillAt).length() <= kShapeStillPx)
         return;
     m_shapeMoved = true;
-    m_shapeTool->edit().holdTo(s.pos);
+    m_shapeTool->holdTo(s.pos, at);
     shapeChanged();
 }
 
@@ -1333,6 +1350,10 @@ void CanvasView::cancelShape() {
     m_lastPoint = m_stroke.samples().back().pos;
     m_stroke.finishAsDrawn();
     endShape();
+}
+
+void CanvasView::markMovesOnlyView(QObject* control) {
+    control->setProperty(kMovesOnlyView, true);
 }
 
 void CanvasView::endShape() {
@@ -2089,6 +2110,18 @@ void CanvasView::setPenOverride(bool on, Qt::CursorShape shape) {
     }
 }
 
+// A shortcut, a press outside the canvas, or a menu opening.
+bool CanvasView::asksElsewhere(const QObject* watched, const QEvent& e) const {
+    switch (e.type()) {
+    case QEvent::Shortcut: return !qobject_cast<const QMenuBar*>(watched);
+    case QEvent::MouseButtonPress:
+        return watched != this && watched->isWidgetType() && !isAncestorOf(static_cast<const QWidget*>(watched)) &&
+               !qobject_cast<const QMenuBar*>(watched);
+    case QEvent::Show: return qobject_cast<const QMenu*>(watched) != nullptr;
+    default: return false;
+    }
+}
+
 bool CanvasView::eventFilter(QObject* watched, QEvent* e) {
     // The pen moved on to another widget: the canvas gets no event for that, so end the pen cursor here.
     if ((e->type() == QEvent::TabletMove || e->type() == QEvent::TabletPress) && m_penOver && watched != this && watched->isWidgetType() &&
@@ -2097,18 +2130,14 @@ bool CanvasView::eventFilter(QObject* watched, QEvent* e) {
         updateCursor();
     }
     // Anything else asked of the program while a shape is adjusted: the shape is kept first, as the document refuses edits
-    // during a stroke. Undo takes back only the snap.
-    if (m_shapeTool && m_shapeTool->adjusting()) {
-        if (e->type() == QEvent::Shortcut) {
-            if (static_cast<QShortcutEvent*>(e)->key() == QKeySequence(QKeySequence::Undo)) {
-                cancelShape();
-                return true;
-            }
-            acceptShape();
-        } else if (e->type() == QEvent::MouseButtonPress && watched != this && watched->isWidgetType() &&
-                   !isAncestorOf(static_cast<QWidget*>(watched))) {
-            acceptShape();
+    // during a stroke. Undo takes back only the snap. What only moves the view leaves the shape open. A menu bar changes nothing itself:
+    // the menu it opens decides.
+    if (m_shapeTool && m_shapeTool->adjusting() && asksElsewhere(watched, *e) && !movesOnlyView(watched)) {
+        if (e->type() == QEvent::Shortcut && static_cast<QShortcutEvent*>(e)->key() == QKeySequence(QKeySequence::Undo)) {
+            cancelShape();
+            return true;
         }
+        acceptShape();
     }
     return QOpenGLWidget::eventFilter(watched, e);
 }
