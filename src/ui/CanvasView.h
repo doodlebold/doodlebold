@@ -103,6 +103,9 @@ public:
     bool shapePillShown() const;
     void acceptShape();
     void cancelShape();  // back to the stroke as drawn
+    // Marks a command, control or menu that only moves the view: using it leaves an open Quick Shape to be adjusted further, where
+    // anything else accepts it first.
+    static void markMovesOnlyView(QObject* control);
     void nudgeLayer(const QPoint& offset);
     void nudgeSelection(const QPoint& offset);
 
@@ -310,6 +313,7 @@ private:
     void syncShapePill();
     void placeShapePill();
     void endShape();
+    bool asksElsewhere(const QObject* watched, const QEvent& e) const;
     void pickColor(const QPointF& docPos);
     bool beginGesture(Qt::MouseButton button, Qt::KeyboardModifiers mods, const QPointF& widgetPos, const InputSample& s);
     void startGesture(PenButtonAction action, const QPointF& widgetPos, const InputSample& s);

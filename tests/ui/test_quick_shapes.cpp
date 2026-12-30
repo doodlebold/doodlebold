@@ -4,26 +4,42 @@
 #include "core/input/TabletStats.h"
 #include "core/paint/QuickShape.h"
 #include "core/tools/ToolBox.h"
+#include "core/tools/ToolBoxStore.h"
 #include "ui/CanvasView.h"
+#include "ui/DocumentTabs.h"
+#include "ui/MainWindow.h"
+#include "ui/QuickBar.h"
+#include "ui/panels/NavigatorPanel.h"
 #include "ui/tools/QuickShapePill.h"
 #include "ui/tools/QuickShapeTool.h"
 #include "../SignalCounter.h"
 
 #include <QAbstractButton>
+#include <QAction>
 #include <QApplication>
+#include <QComboBox>
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QKeyEvent>
+#include <QMenu>
+#include <QMenuBar>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
 #include <QPointingDevice>
 #include <QResizeEvent>
+#include <QSettings>
+#include <QShortcutEvent>
+#include <QStandardPaths>
 #include <QTabletEvent>
+#include <QTemporaryDir>
+#include <QWheelEvent>
 
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <memory>
 #include <numbers>
 
 using namespace doodlebold;
@@ -715,4 +731,419 @@ TEST(QuickShapesRest, EveryFrameHasTheWholeLineOnGl) {
     expectWhole("changed");
     r.canvas.acceptShape();
     expectWhole("kept");
+}
+
+// Moving the view while a Quick Shape is adjusted.
+namespace {
+
+// The Pixel Pen paints its own preview, the others show their stroke's look (StrokeController::showAlong).
+constexpr ToolType kPreviewKinds[] = {ToolType::Pencil, ToolType::PixelArtPen};
+
+void expectSameShape(const QuickShape& now, const QuickShape& before, const std::string& what) {
+    constexpr double kApart = 1e-6;  // px and radians: only what mapping to the screen and back rounds
+    EXPECT_NEAR(now.centre.x(), before.centre.x(), kApart) << what;
+    EXPECT_NEAR(now.centre.y(), before.centre.y(), kApart) << what;
+    EXPECT_NEAR(now.width, before.width, kApart) << what;
+    EXPECT_NEAR(now.height, before.height, kApart) << what;
+    EXPECT_NEAR(now.angle, before.angle, kApart) << what;
+}
+
+// Every way the canvas can move its view, about places away from the pointer.
+struct ViewMove {
+    const char* name;
+    void (*run)(CanvasView&);
+};
+constexpr ViewMove kViewMoves[] = {
+    {"zoom in", [](CanvasView& c) { c.setZoom(4.0, c.viewCentre()); }},
+    {"zoom out", [](CanvasView& c) { c.setZoom(0.2, c.viewCentre()); }},
+    {"fit", [](CanvasView& c) { c.fitToWindow(); }},
+    {"pan", [](CanvasView& c) { c.scrollBy({250, 130}); }},
+    {"rotate", [](CanvasView& c) { c.setRotation(90); }},
+    {"flip", [](CanvasView& c) { c.toggleFlip(); }},
+};
+
+void send(QWidget* to, QEvent::Type type, const QPointF& at, Qt::KeyboardModifiers mods = {}) {
+    QMouseEvent e(type, at, to->mapToGlobal(at), type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                  type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, mods);
+    QCoreApplication::sendEvent(to, &e);
+}
+
+// Draws a circle in the middle of the view, `radius` px of the screen, snaps it and lifts the pen, so its handles show.
+void openCircleOn(CanvasView& canvas, double radius) {
+    const QPointF centre = canvas.viewCentre(), end = centre - QPointF(0, radius);
+    constexpr int kCount = 90;
+    send(&canvas, QEvent::MouseButtonPress, end);
+    for (int i = 1; i <= kCount; ++i) {
+        const double a = -kPi / 2.0 + 2.0 * kPi * i / kCount;
+        send(&canvas, QEvent::MouseMove, centre + QPointF(radius * std::cos(a), radius * std::sin(a)));
+    }
+    ASSERT_TRUE(canvas.snapHeldStroke());
+    send(&canvas, QEvent::MouseButtonRelease, end);
+    ASSERT_TRUE(test::waitUntil([&] { return !canvas.isPreviewingShape(); }));
+}
+
+// The main window with a circle on its canvas, snapped and its handles showing.
+class QuickShapesView : public testing::Test {
+protected:
+    void SetUp() override {
+        QStandardPaths::setTestModeEnabled(true);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir.path());
+        test::applyTheme();
+        QFile::remove(ToolBoxStore::defaultPath());
+        window = std::make_unique<MainWindow>();
+        window->resize(1500, 950);
+        window->newDocument();
+        window->show();
+        wait(20);
+        canvas = window->tabs()->currentCanvas();
+        doc = window->tabs()->currentDocument();
+        startSteps = doc->undoStack()->count();
+    }
+    // The window saves the tools chosen here, which the next test's window would start with.
+    void TearDown() override {
+        window.reset();
+        QFile::remove(ToolBoxStore::defaultPath());
+    }
+
+    void openShape() {
+        window->tools()->selectOrCreateToolOfType(ToolType::Pencil);
+        canvas->setZoom(1.0, canvas->viewCentre());
+        openCircleOn(*canvas, 100.0);
+        ASSERT_NE(canvas->shapeTool(), nullptr);
+        shape = canvas->shapeTool()->edit().shape();
+        picture = pixels();
+    }
+
+    static void click(QWidget* on, const QPointF& at) {
+        send(on, QEvent::MouseButtonPress, at);
+        send(on, QEvent::MouseButtonRelease, at);
+    }
+    static void click(QWidget* on) { click(on, QRectF(on->rect()).center()); }
+    void key(QEvent::Type type, int k, Qt::KeyboardModifiers mods = {}) {
+        QKeyEvent e(type, k, mods);
+        QCoreApplication::sendEvent(canvas, &e);
+    }
+    void wheel(int notches, Qt::KeyboardModifiers mods) {
+        const QPointF at = canvas->viewCentre() + QPointF(70, 40);
+        constexpr int kNotch = 120;  // Qt's angle for one
+        QWheelEvent e(at, canvas->mapToGlobal(at), {}, {0, notches * kNotch}, Qt::NoButton, mods, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(canvas, &e);
+    }
+    QAction* command(const char* id) const { return window->command(QString::fromLatin1(id)); }
+    // As Qt sends it once the key is pressed in the window.
+    void shortcut(const char* id) {
+        QAction* action = command(id);
+        ASSERT_NE(action, nullptr) << id;
+        QShortcutEvent e(action->shortcut());
+        QCoreApplication::sendEvent(action, &e);
+    }
+    QMenu* menu(const char* name) const {
+        for (QAction* top : window->menuBar()->actions())
+            if (top->objectName() == QLatin1String(name))
+                return top->menu();
+        return nullptr;
+    }
+    void openMenu(const char* name) {
+        QMenuBar* bar = window->menuBar();
+        send(bar, QEvent::MouseButtonPress, bar->actionGeometry(menu(name)->menuAction()).center());
+        ASSERT_TRUE(menu(name)->isVisible()) << name;
+    }
+
+    QImage pixels() const { return doc->currentLayer()->pixels.toImage(doc->rect()); }
+    int steps() const { return doc->undoStack()->count() - startSteps; }
+
+    // Still there as it was, with its handles answering where they show.
+    void expectKept(const std::string& what) {
+        ASSERT_NE(canvas->shapeTool(), nullptr) << what;
+        EXPECT_TRUE(canvas->shapeTool()->adjusting()) << what;
+        EXPECT_TRUE(canvas->shapePillShown()) << what;
+        EXPECT_EQ(steps(), 0) << what;
+        EXPECT_EQ(pixels(), picture) << what;
+        const QPointF handle = canvas->shapeTool()->edit().boxHandle(QuickShapeEdit::Grip::BoxCorner, 2);
+        const QPointF at = test::widgetToDocument(*canvas).inverted().map(handle);
+        send(canvas, QEvent::MouseButtonPress, at);
+        ASSERT_NE(canvas->shapeTool(), nullptr) << what << ": the press missed the handle";
+        EXPECT_TRUE(canvas->shapeTool()->isActive()) << what;
+        send(canvas, QEvent::MouseButtonRelease, at);
+        expectSameShape(canvas->shapeTool()->edit().shape(), shape, what);
+    }
+    void expectAccepted(const std::string& what) {
+        EXPECT_EQ(canvas->shapeTool(), nullptr) << what;
+        EXPECT_EQ(steps(), 1) << what;
+        EXPECT_EQ(pixels(), picture) << what;
+    }
+
+    QTemporaryDir settingsDir;
+    std::unique_ptr<MainWindow> window;
+    CanvasView* canvas = nullptr;
+    Document* doc = nullptr;
+    int startSteps = 0;
+    QuickShape shape;
+    QImage picture;
+};
+
+}
+
+TEST_F(QuickShapesView, ViewKeysKeepTheShape) {
+    openShape();
+    for (const char* id : {"view.zoomInAtCursor", "view.zoomOutAtCursor", "view.zoomIn", "view.zoomOut", "view.fit", "view.scale100",
+                           "view.rotateCW", "view.rotateCCW", "view.resetAngle", "view.flip", "view.flip", "view.resetPosition"}) {
+        shortcut(id);
+        expectKept(id);
+        if (HasFatalFailure())
+            return;
+    }
+}
+
+TEST_F(QuickShapesView, NavigatorKeepsTheShape) {
+    openShape();
+    auto* navigator = window->findChild<NavigatorPanel*>();
+    for (const char* name : {"zoomBar", "zoomInButton", "zoomOutButton", "actualPixelsButton", "angleBar", "rotateCwButton",
+                             "rotateCcwButton", "resetAngleButton", "flipButton", "flipButton", "navigatorPreview"}) {
+        auto* control = navigator->findChild<QWidget*>(QString::fromLatin1(name));
+        ASSERT_NE(control, nullptr) << name;
+        click(control);
+        // The bars' middles can leave the shape out of view, where no press reaches its handles.
+        canvas->centreOn(shape.centre);
+        expectKept(name);
+        if (HasFatalFailure())
+            return;
+    }
+}
+
+TEST_F(QuickShapesView, QuickBarKeepsTheShape) {
+    openShape();
+    QuickBar* bar = window->quickBar();
+    for (const char* id : {"view.zoomOut", "view.zoomIn", "view.rotateCCW", "view.rotateCW", "view.resetAngle", "view.flip", "view.flip",
+                           "view.resetPosition"}) {
+        click(bar->widgetForAction(command(id)));
+        expectKept(id);
+        if (HasFatalFailure())
+            return;
+    }
+    for (const char* name : {"zoomCombo", "angleCombo"}) {
+        auto* combo = bar->findChild<QComboBox*>(QString::fromLatin1(name));
+        send(combo, QEvent::MouseButtonPress, QRectF(combo->rect()).center());
+        combo->hidePopup();
+        expectKept(name);
+    }
+}
+
+TEST_F(QuickShapesView, ViewMenuKeepsTheShape) {
+    openShape();
+    openMenu("View");
+    click(menu("View"), menu("View")->actionGeometry(command("view.zoomIn")).center());
+    EXPECT_NEAR(canvas->zoom(), 1.5, 1e-9);
+    expectKept("View menu");
+    // Its list of canvases works on more than the view.
+    openMenu("View");
+    QMenu* view = menu("View");
+    click(view, view->actionGeometry(view->actions().last()).center());
+    expectAccepted("list of views");
+}
+
+// Before the question whether to save, which goes by the undo steps there are.
+TEST(QuickShapesClose, ClosingAcceptsTheShape) {
+    class Tabs : public DocumentTabs {
+    public:
+        using DocumentTabs::DocumentTabs;
+        int asked = 0;
+
+    protected:
+        UnsavedChoice askUnsaved(const Document*) override {
+            ++asked;
+            return UnsavedChoice::Cancel;
+        }
+    };
+    TabletStats stats;
+    ToolBox tools;
+    Tabs tabs(&stats);
+    tabs.resize(800, 600);
+    tools.selectToolOfType(ToolType::Pencil);
+    auto* doc = new Document(kDoc, Qt::white);
+    CanvasView* canvas = tabs.addDocument(doc);
+    canvas->setToolBox(&tools);
+    canvas->resetView();
+    openCircleOn(*canvas, 60.0);
+    ASSERT_NE(canvas->shapeTool(), nullptr);
+    EXPECT_FALSE(tabs.requestCloseTab(0));
+    EXPECT_EQ(tabs.asked, 1);
+    EXPECT_EQ(canvas->shapeTool(), nullptr);
+    EXPECT_EQ(doc->undoStack()->count(), 1);
+}
+
+TEST_F(QuickShapesView, OtherMenusAcceptTheShape) {
+    openShape();
+    openMenu("Edit");
+    expectAccepted("Edit menu");
+    menu("Edit")->close();
+}
+
+TEST_F(QuickShapesView, OtherCommandsAcceptTheShape) {
+    for (const char* id : {"tool.brush", "tool.zoom", "view.next", "selection.show"}) {
+        openShape();
+        shortcut(id);
+        expectAccepted(id);
+        ASSERT_TRUE(doc->undo().ok());
+    }
+}
+
+TEST_F(QuickShapesView, WheelAndHeldKeysKeepTheShape) {
+    openShape();
+    for (const Qt::KeyboardModifiers mods : {Qt::KeyboardModifiers(), Qt::KeyboardModifiers(Qt::ControlModifier)})
+        for (const int notches : {2, -3}) {
+            wheel(notches, mods);
+            expectKept("wheel");
+        }
+    for (const auto& [name, held, mods] : {std::tuple{"pan", 0, Qt::KeyboardModifiers()},
+                                           std::tuple{"zoom", int(Qt::Key_Control), Qt::KeyboardModifiers(Qt::ControlModifier)},
+                                           std::tuple{"rotate", int(Qt::Key_Alt), Qt::KeyboardModifiers(Qt::AltModifier)}}) {
+        if (held)
+            key(QEvent::KeyPress, held, mods);
+        key(QEvent::KeyPress, Qt::Key_Space, mods);
+        const QPointF from = canvas->viewCentre() + QPointF(80, 0), to = from + QPointF(30, 20);
+        send(canvas, QEvent::MouseButtonPress, from, mods);
+        send(canvas, QEvent::MouseMove, to, mods);
+        send(canvas, QEvent::MouseButtonRelease, to, mods);
+        key(QEvent::KeyRelease, Qt::Key_Space, mods);
+        if (held)
+            key(QEvent::KeyRelease, held);
+        expectKept(name);
+    }
+    key(QEvent::KeyPress, Qt::Key_Left);
+    expectKept("arrow key");
+    const QPointF from = canvas->viewCentre(), to = from + QPointF(30, 20);
+    for (const auto& [type, at] : {std::pair{QEvent::MouseButtonPress, from}, std::pair{QEvent::MouseMove, to},
+                                   std::pair{QEvent::MouseButtonRelease, to}}) {
+        QMouseEvent e(type, at, canvas->mapToGlobal(at), type == QEvent::MouseMove ? Qt::NoButton : Qt::MiddleButton,
+                      type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::MiddleButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(canvas, &e);
+    }
+    expectKept("middle button");
+}
+
+// A handle or the pen held down stays with the shape when the view moves under it: the shape doesn't jump to where the pointer now is.
+TEST(QuickShapesHeld, ViewMovesLeaveTheShape) {
+    for (const ViewMove& view : kViewMoves) {
+        for (const bool snapped : {true, false}) {
+            Rig r;
+            QPointF at;  // on the screen
+            if (snapped) {
+                r.snapCircle();
+                r.move({200, 60});
+                at = QPointF(200, 60) + r.offset;
+            } else {
+                r.adjustCircle();
+                const QPointF corner = r.canvas.shapeTool()->edit().boxHandle(QuickShapeEdit::Grip::BoxCorner, 2);
+                r.press(corner);
+                r.move(corner + QPointF(20, 20));
+                at = corner + QPointF(20, 20) + r.offset;
+            }
+            const std::string what = std::string(view.name) + (snapped ? ", pen down" : ", handle held");
+            const QuickShape before = r.shape();
+            view.run(r.canvas);
+            r.send(QEvent::MouseMove, at - r.offset);
+            expectSameShape(r.shape(), before, what);
+            r.send(QEvent::MouseMove, at - r.offset + QPointF(0, 12));
+            EXPECT_NE(r.shape().width, before.width) << what << ": it still follows the pointer";
+            EXPECT_GT(r.shape().width, before.width / 2) << what;
+            r.send(QEvent::MouseButtonRelease, at - r.offset + QPointF(0, 12), false);
+            EXPECT_NE(r.canvas.shapeTool(), nullptr) << what;
+        }
+    }
+}
+
+namespace {
+
+// What a shape leaves on the layer, resized by a handle and changed to a square, with or without the view moving at every turn: after
+// the snap, on the way of a glide, and while the handle is held. `frame` shows the canvas once.
+struct Painted {
+    QImage preview, kept, undone, cancelled;
+    int steps = 0;
+};
+
+Painted paintedWhileMoving(ToolType type, bool moves, const std::function<void(Rig&)>& frame) {
+    Painted out;
+    for (const bool keep : {true, false}) {
+        Rig r;
+        r.tools.selectOrCreateToolOfType(type);
+        r.canvas.setShapeLiveRepaintLimit(-1);  // as with a shape too big to repaint in a frame
+        frame(r);
+        r.canvas.resetView();
+        const auto look = [&](double zoom) {
+            if (moves)
+                r.canvas.setZoom(zoom, r.canvas.viewCentre());
+            frame(r);
+        };
+        r.drawCircle();
+        EXPECT_TRUE(r.canvas.snapHeldStroke());
+        look(0.2);
+        r.arrive();
+        look(1.0);
+        r.release(r.circleEnd());
+        r.pill()->shapeButton(Kind::Square)->click();
+        look(0.4);
+        EXPECT_TRUE(r.canvas.isShapeGliding());
+        r.arrive();
+        look(1.0);
+        const QPointF corner = r.canvas.shapeTool()->edit().boxHandle(QuickShapeEdit::Grip::BoxCorner, 2);
+        r.press(corner);
+        r.move(corner + QPointF(40, 40));
+        look(0.2);
+        look(3.0);
+        look(1.0);
+        r.move(corner + QPointF(40, 40));
+        wait(40);  // it shows at the next frame, and rests later than this
+        if (keep)
+            out.preview = r.picture();
+        r.release(corner + QPointF(40, 40));
+        look(0.25);
+        if (!keep) {
+            r.canvas.cancelShape();
+            out.cancelled = r.picture();
+            continue;
+        }
+        r.canvas.acceptShape();
+        frame(r);
+        out.kept = r.picture();
+        out.steps = r.steps();
+        for (const int level : {1, 2})
+            EXPECT_EQ(r.doc.reducedDisplayImage(level), test::reducedLayersOf(r.doc, level)) << "shown zoomed out by 2^" << level;
+        EXPECT_TRUE(r.doc.undo().ok());
+        out.undone = r.picture();
+    }
+    return out;
+}
+
+void expectPaintedAsUnmoved(const std::function<void(Rig&)>& frame) {
+    for (const ToolType type : kPreviewKinds) {
+        const std::string what = type == ToolType::Pencil ? "Pencil" : "Pixel Pen";
+        const Painted moved = paintedWhileMoving(type, true, frame), still = paintedWhileMoving(type, false, frame);
+        EXPECT_EQ(moved.kept, still.kept) << what;
+        EXPECT_EQ(moved.steps, 1) << what;
+        EXPECT_EQ(moved.undone, still.undone) << what;
+        EXPECT_EQ(moved.cancelled, still.cancelled) << what << ": the stroke as drawn";
+        if (type == ToolType::PixelArtPen)
+            EXPECT_EQ(moved.preview, moved.kept) << what << ": it previews what it paints";
+        else
+            EXPECT_LT(apart(moved.preview, moved.kept), 24.0) << what << ": what showed is what's painted, but for its edge";
+    }
+}
+
+}
+
+TEST(QuickShapesZoomed, PaintsAsIfNotZoomed) {
+    expectPaintedAsUnmoved([](Rig&) {});
+}
+
+// With frames shown the stroke paints on its own thread, at the scale the view shows.
+TEST(QuickShapesZoomed, PaintsAsIfNotZoomedOnGl) {
+    DOODLEBOLD_NEEDS_SHOWN_FRAMES();
+    expectPaintedAsUnmoved([](Rig& r) {
+        r.canvas.show();
+        ASSERT_TRUE(test::waitUntil([&] { return r.canvas.isValid(); }));
+        test::ShownFrames frames(r.canvas);
+        r.canvas.update();
+        EXPECT_TRUE(frames.next());
+    });
 }

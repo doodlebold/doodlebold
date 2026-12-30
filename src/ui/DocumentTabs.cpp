@@ -543,6 +543,7 @@ bool DocumentTabs::requestCloseTab(int index) {
     QPointer<CanvasView> view = canvasAt(index);
     if (!view)
         return false;
+    view->acceptShape();  // so it counts as a change, and is there to save
     Document* doc = view->document();
     if (doc && isModified(doc)) {
         switch (askUnsaved(doc)) {
