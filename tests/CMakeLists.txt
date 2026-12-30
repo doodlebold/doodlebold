@@ -80,6 +80,8 @@ add_executable(doodlebold_unit_tests
   unit/test_modelled_tile_codec.cpp
   unit/test_safe_save.cpp
   unit/test_file_swap.cpp
+  unit/test_file_path.cpp
+  unit/ShortName.h
   unit/test_file_limits.cpp
   unit/test_animation.cpp
   unit/test_frame_commands.cpp

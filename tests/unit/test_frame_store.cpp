@@ -1,4 +1,5 @@
 #include "IoTestSupport.h"
+#include "ShortName.h"
 
 #include "core/animation/FrameReadAhead.h"
 #include "core/animation/FrameStore.h"
@@ -2000,3 +2001,46 @@ TEST_F(FrameStoreTest, FailedReplaceKeepsFrames) {
     ASSERT_TRUE(back);
     expectSameFrames(back.value().content, pictures);
 }
+
+namespace {
+
+// A canvas opened by `opened` and saved over by `savedAs`, two paths of one file: a frame only an undo step holds, which waits in the
+// file, is read before the file is replaced and comes back whole.
+void expectUndoKept(LayerStack& stack, const QString& savedAs, const std::function<QString()>& opened) {
+    Document original(kCanvas, Qt::white);
+    pictureAnimation(original, kFrames, stack);
+    const std::vector<TiledImage> pictures = awayPictures(original.content());
+    ASSERT_TRUE(io::saveFile(original.content(), savedAs, DoodleFormat()));
+    const QString other = opened();
+    if (other.isEmpty())
+        GTEST_SKIP() << "this drive gives files no short names";
+    auto loaded = io::loadFile(other);
+    ASSERT_TRUE(loaded);
+    Document doc(loaded.value().content);
+    ASSERT_TRUE(doc.deleteFrames({kFrames - 1}));  // never read
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), savedAs));
+    ASSERT_TRUE(doc.undo());
+    (void)doc.goToFrame(0);
+    expectSameFrames(doc.content(), pictures);
+}
+
+}
+
+#ifdef Q_OS_UNIX
+// By a link to its folder, the way to have two paths of one file here that a short name is on Windows.
+TEST_F(FrameStoreTest, SaveOverOtherPathKeepsUndo) {
+    const FilesClosed closed;
+    ASSERT_TRUE(QDir(m_root.path()).mkdir(QStringLiteral("art")));
+    ASSERT_TRUE(QFile::link(m_root.filePath(QStringLiteral("art")), m_root.filePath(QStringLiteral("linked"))));
+    QString path = m_root.filePath(QStringLiteral("art/walk.doodle")), linked = m_root.filePath(QStringLiteral("linked/walk.doodle"));
+    expectUndoKept(m_stack, path, [&] { return linked; });
+    expectUndoKept(m_stack, linked, [&] { return path; });
+}
+#endif
+
+#ifdef Q_OS_WIN
+TEST_F(FrameStoreTest, SaveOverShortNameKeepsUndo) {
+    const QString path = m_root.filePath(QStringLiteral("Walk animation.doodle"));
+    expectUndoKept(m_stack, path, [&] { return doodlebold::test::shortNameOf(path); });
+}
+#endif

@@ -8,6 +8,7 @@
 #include "core/io/SplitTileCodec.h"
 #include "core/io/ByteIO.h"
 #include "core/io/Inflate.h"
+#include "core/io/FilePath.h"
 #include "core/io/FileSwap.h"
 #include "core/io/ReplacingFile.h"
 #include "core/raster/TileSum.h"
@@ -2259,6 +2260,7 @@ public:
         const io::FileReading reading;
         auto file = std::make_shared<SavedFile>();
         file->m_path = path;
+        file->m_key = io::pathKey(path);
         QFile perRead(path);
         QFile* in = &perRead;
         if (holdsSavedFiles()) {
@@ -2332,6 +2334,7 @@ public:
     int frames() const { return m_frames.load(); }
 
     const QString& path() const { return m_path; }
+    const QString& key() const { return m_key; }  // io::pathKey, worked out once for all its frames
 
 private:
     // The file to read, if it is still as it was: the held one, or `perRead` opened now. Under m_mutex.
@@ -2346,6 +2349,7 @@ private:
     }
 
     QString m_path;
+    QString m_key;
     qint64 m_size = 0;
     QDateTime m_modified;
     std::uint32_t m_version = 0;
@@ -2386,28 +2390,19 @@ using CompareLayer = std::function<bool(LayerNode& read)>;
 std::optional<FileError> readPixelsOf(QIODevice& device, std::vector<LayerNode>& nodes, QSize canvas, file_limits::DecodeBudget& budget,
                                       TileSource* source = nullptr, const CompareLayer* compare = nullptr);
 
-// The frames whose copy is each file (opened from it, or saved to it), by its absolute path, for a save over it to read first where
+// The frames whose copy is each file (opened from it, or saved to it), by its one name whatever path it was opened or saved by
+// (io::pathKey: a file opened as WALKAN~1.DOO and saved over by its long name has the same frames), for a save over it to read first where
 // files aren't held open: those of every canvas, the undo steps' too.
 std::mutex s_waitingMutex;
-std::map<QString, std::vector<std::weak_ptr<const FrameLayers>>> s_waiting;  // under s_waitingMutex, by waitingKey
+std::map<QString, std::vector<std::weak_ptr<const FrameLayers>>> s_waiting;  // under s_waitingMutex
 
-// Windows names a file the same in any letter case, so there a file opened as C:\Art\WALK.doodle and saved over as
-// C:\Art\walk.doodle must find the same frames: the list goes by the name in one case.
-QString waitingKey(const QString& path) {
-#ifdef Q_OS_WIN
-    return path.toCaseFolded();
-#else
-    return path;
-#endif
-}
-
-void noteWaiting(const QString& path, const FrameHandle& handle) {
+void noteWaiting(const SavedFile& file, const FrameHandle& handle) {
     if (t_checkingCopy)  // gone once compared; a save meanwhile would read them all, and tell the painter of any it finds replaced
         return;
     if (const std::shared_ptr<const FrameFileRef> ref = handle->fileRef())
         ref->file->addFrame();
     const std::scoped_lock lock(s_waitingMutex);
-    std::vector<std::weak_ptr<const FrameLayers>>& list = s_waiting[waitingKey(path)];
+    std::vector<std::weak_ptr<const FrameLayers>>& list = s_waiting[file.key()];
     std::erase_if(list, [](const auto& h) { return h.expired(); });
     list.push_back(handle);
 }
@@ -2419,8 +2414,9 @@ void noteWaiting(const QString& path, const FrameHandle& handle) {
 void readWaitingFrames(const QString& path, const std::unordered_set<const FrameLayers*>& written = {}) {
     std::vector<FrameHandle> handles;
     {
+        const QString key = io::pathKey(path);
         const std::scoped_lock lock(s_waitingMutex);
-        const auto found = s_waiting.find(waitingKey(path));
+        const auto found = s_waiting.find(key);
         if (found == s_waiting.end())
             return;
         std::vector<std::weak_ptr<const FrameLayers>> kept;
@@ -2452,14 +2448,14 @@ void readWaitingFrames(const QString& path, const std::unordered_set<const Frame
 // and reading most of it into the store would make the save take about as long again.
 constexpr double kCopyOutShare = 0.25;
 
-// After a save over `path` where files are held open: the frames that still read from a version it replaced (an undo step's
+// After a save made `current` where files are held open: the frames that still read from a version it replaced (an undo step's
 // only) keep that whole file on disk, deleted from its folder. When they are a small share of it they are read into the store,
 // and the old file goes with the last of them.
-void releaseReplaced(const QString& path, const std::shared_ptr<SavedFile>& current) {
+void releaseReplaced(const std::shared_ptr<SavedFile>& current) {
     std::map<const SavedFile*, std::vector<FrameHandle>> pinning;
     {
         const std::scoped_lock lock(s_waitingMutex);
-        const auto found = s_waiting.find(waitingKey(path));
+        const auto found = s_waiting.find(current->key());
         if (found == s_waiting.end())
             return;
         std::erase_if(found->second, [](const auto& h) { return h.expired(); });
@@ -2639,7 +2635,7 @@ bool markVersion(QIODevice& device, std::uint32_t to) {
 }
 
 void DoodleFormat::readFramesWaitingIn(const QString& path) {
-    readWaitingFrames(QFileInfo(path).absoluteFilePath());
+    readWaitingFrames(path);
 }
 
 bool DoodleFormat::recognizes(QIODevice& device) const {
@@ -2933,7 +2929,7 @@ FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::v
             for (const animation_ops::FramePlace& place : animation_ops::everyFrame(content.state.animation))
                 if (place.frame().layers)
                     writing.insert(place.frame().layers.get());
-        readWaitingFrames(QFileInfo(replacing).absoluteFilePath(), writing);
+        readWaitingFrames(replacing, writing);
     }
     ByteWriter head(ByteOrder::Little);
     head.bytes(reinterpret_cast<const char*>(kMagic.data()), kMagic.size());
@@ -3313,8 +3309,9 @@ std::optional<QString> differenceAfterReading(const DocumentContent& written, bo
 
 // Forgets the frames a reading of `path` left noted as waiting in it (noteWaiting): a temporary file read back and gone.
 void forgetWaiting(const QString& path) {
+    const QString key = io::pathKey(path);
     const std::scoped_lock lock(s_waitingMutex);
-    s_waiting.erase(waitingKey(QFileInfo(path).absoluteFilePath()));
+    s_waiting.erase(key);
 }
 
 // The temporary file read back whole through the reader (a recovery copy's as one, following its references) and compared with
@@ -3426,19 +3423,18 @@ FileResult<> DoodleFormat::saveKeepingFrames(const DocumentContent& content, con
         return done;
     if (written.empty() || !FrameStore::shared())
         return {};
-    const QString absolute = QFileInfo(path).absoluteFilePath();
-    const std::shared_ptr<SavedFile> saved = SavedFile::open(absolute);
+    const std::shared_ptr<SavedFile> saved = SavedFile::open(QFileInfo(path).absoluteFilePath());
     if (!saved)
         return {};  // saved, but not readable again: the frames keep the copies they have
     for (const WrittenFrame& w : written) {
         std::optional<std::vector<std::uint32_t>> crcs = saved->chunkCrcs(w.at, w.end);
         auto ref = crcs ? std::make_shared<FrameFileRef>(FrameFileRef{saved, w.at, w.end, std::move(*crcs)}) : nullptr;
         w.handle->keepIn(loaderOf(saved, w.at, w.end, content.size()), std::move(ref));
-        noteWaiting(absolute, w.handle);
+        noteWaiting(*saved, w.handle);
     }
     swap.reset();
     if (holdsSavedFiles())
-        releaseReplaced(absolute, saved);
+        releaseReplaced(saved);
     return {};
 }
 
@@ -3588,7 +3584,7 @@ FileResult<LoadedDocument> readDoodle(QIODevice& device, bool references, ReadCh
                     const qint64 at = pointed.ref->at, end = pointed.ref->end;
                     frame.layers = FrameLayers::fromFile(std::move(nodes), pointed.drawn, loaderOf(from, at, end, content.size()),
                                                          std::make_shared<FrameFileRef>(std::move(*pointed.ref)));
-                    noteWaiting(from->path(), frame.layers);
+                    noteWaiting(*from, frame.layers);
                 } else {
                     // Its file isn't as it was: the frame comes back blank, so the canvas can still be saved; the notes say so.
                     ++unrecovered[pointed.fileIndex];
@@ -3607,7 +3603,7 @@ FileResult<LoadedDocument> readDoodle(QIODevice& device, bool references, ReadCh
                 auto ref = std::make_shared<FrameFileRef>(FrameFileRef{file, at, end, std::move(skipped.value().crcs)});
                 frame.layers = FrameLayers::fromFile(std::move(nodes), skipped.value().drawn, loaderOf(file, at, end, content.size()),
                                                      std::move(ref));
-                noteWaiting(file->path(), frame.layers);
+                noteWaiting(*file, frame.layers);
                 continue;
             }
             if (auto failed = readPixels(nodes))

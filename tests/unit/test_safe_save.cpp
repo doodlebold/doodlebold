@@ -1,4 +1,5 @@
 #include "IoTestSupport.h"
+#include "ShortName.h"
 
 #include "core/animation/FrameLayers.h"
 #include "core/animation/FrameStore.h"
@@ -734,6 +735,27 @@ TEST(SafeSave, HeldFileKeepsTheOldFile) {
     const auto back = io::loadFile(saved.path);
     ASSERT_TRUE(back);
     expectSameContent(otherContent(), back.value().content);
+}
+
+// Saved over by its short name, a file keeps its long one: a canvas's Save, and an export.
+TEST(SafeSave, ShortNameKeepsTheLongName) {
+    const QString name = QStringLiteral("Walk animation.doodle");
+    QTemporaryDir dir;
+    const QString path = dir.filePath(name);
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(richContent(), path));
+    const QString shortPath = doodlebold::test::shortNameOf(path);
+    if (shortPath.isEmpty())
+        GTEST_SKIP() << "this drive gives files no short names";
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(otherContent(), shortPath));
+    EXPECT_EQ(filesIn(dir.path()), QStringList{name});
+    auto back = io::loadFile(path);
+    ASSERT_TRUE(back);
+    expectSameContent(otherContent(), back.value().content);
+    ASSERT_TRUE(io::saveFile(richContent(), doodlebold::test::shortNameOf(path), DoodleFormat()));
+    EXPECT_EQ(filesIn(dir.path()), QStringList{name});
+    back = io::loadFile(path);
+    ASSERT_TRUE(back);
+    expectSameContent(richContent(), back.value().content);
 }
 
 // Held open sharing reading, writing and deleting, the file is either replaced or kept as it was (Windows 11 refuses the rename),

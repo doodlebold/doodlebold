@@ -1,5 +1,7 @@
 #include "core/io/ReplacingFile.h"
 
+#include "core/io/FilePath.h"
+
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
@@ -40,22 +42,12 @@ constexpr qint64 kSecondsPerMinute = 60;
 // can take longer, and are kept out while a save replaces a file (FileSwap).
 constexpr int kRenameAttempts = 10;
 constexpr DWORD kRenameRetryMs = 50;
-
-// An absolute path as Windows' own calls take it at any length. Without the prefix they refuse one past 260 characters, which QFile
-// opens (it adds the same), and the temporary file's longer name passes that before the file's own does.
-std::wstring systemPath(const QString& path) {
-    const QString native = QDir::toNativeSeparators(path);
-    if (native.startsWith(QStringLiteral(R"(\\?\)")))
-        return native.toStdWString();
-    if (native.startsWith(QStringLiteral(R"(\\)")))  // a network share, \\server\share
-        return (QStringLiteral(R"(\\?\UNC)") + native.mid(1)).toStdWString();
-    return (QStringLiteral(R"(\\?\)") + native).toStdWString();
-}
 #endif
 
-// The file a save to `path` replaces: a symbolic link's final target (the link stays a link), else the path itself.
+// The file a save to `path` replaces: a symbolic link's final target (the link stays a link), else the path itself, its short names
+// spelled out, or the file would be left with the short one for its name.
 QString replacedFile(const QString& path) {
-    const QFileInfo info(path);
+    const QFileInfo info(longPath(path));
     if (!info.isSymLink())
         return info.absoluteFilePath();
     return info.exists() ? info.canonicalFilePath() : info.symLinkTarget();
