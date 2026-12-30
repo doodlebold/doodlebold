@@ -104,6 +104,12 @@ void MainWindow::bindCheck(const QString& id, bool checked, std::function<void(b
     m_bindings.insert(id, std::move(b));
 }
 
+// A command that only moves the current canvas's view.
+void MainWindow::bindView(const QString& id, std::function<void(CanvasView*)> move) {
+    bind(id, [this, move = std::move(move)] { withCanvas(move); });
+    m_bindings[id].movesOnlyView = true;
+}
+
 QAction* MainWindow::actionFor(std::string_view id) {
     const QString key = QString::fromUtf8(id.data(), static_cast<qsizetype>(id.size()));
     if (QAction* existing = m_actions.value(key))
@@ -113,6 +119,8 @@ QAction* MainWindow::actionFor(std::string_view id) {
         return nullptr;
     auto* a = new QAction(this);
     a->setObjectName(key);
+    if (it->movesOnlyView)
+        CanvasView::markMovesOnlyView(a);
     if (it->toggled) {
         a->setCheckable(true);
         a->setChecked(it->checkedAtStart);
@@ -167,8 +175,10 @@ void MainWindow::buildMenus() {
     connect(m_layers, &LayerPanel::stylesAsked, this, &MainWindow::showLayerStyles);
 
     for (QAction* top : menuBar()->actions())
-        if (top->objectName() == QLatin1String("View"))
+        if (top->objectName() == QLatin1String("View")) {
             connect(top->menu(), &QMenu::aboutToShow, this, [this, menu = top->menu()] { rebuildViewList(menu); });
+            CanvasView::markMovesOnlyView(top->menu());  // its other entries accept an open Quick Shape themselves
+        }
     connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, [this] {
         noteClipboard();
         updateCommandStates();
@@ -702,15 +712,15 @@ void MainWindow::registerViewCommands() {
     // centre; the keys of the same names "at Cursor Position" (registerKeyCommands) about the pointer.
     bind("view.close", [this] { m_tabs->requestCloseTab(m_tabs->currentIndex()); });
     bind("view.closeAll", [this] { m_tabs->requestCloseAll(); });
-    bind("view.zoomIn", [this] { withCanvas([](CanvasView* c) { c->zoomStep(1, c->viewCentre()); }); });
-    bind("view.zoomOut", [this] { withCanvas([](CanvasView* c) { c->zoomStep(-1, c->viewCentre()); }); });
-    bind("view.rotateCCW", [this] { withCanvas([](CanvasView* c) { c->rotateBy(-CanvasView::kRotateStepDeg); }); });
-    bind("view.rotateCW", [this] { withCanvas([](CanvasView* c) { c->rotateBy(CanvasView::kRotateStepDeg); }); });
-    bind("view.scale100", [this] { withCanvas([](CanvasView* c) { c->actualPixels(); }); });
-    bind("view.fit", [this] { withCanvas([](CanvasView* c) { c->fitToWindow(); }); });
-    bind("view.resetPosition", [this] { withCanvas([this](CanvasView* c) { c->resetPosition(m_options->values().fitOnResetPosition); }); });
-    bind("view.resetAngle", [this] { withCanvas([](CanvasView* c) { c->resetAngle(); }); });
-    bind("view.flip", [this] { withCanvas([](CanvasView* c) { c->toggleFlip(); }); });
+    bindView("view.zoomIn", [](CanvasView* c) { c->zoomStep(1, c->viewCentre()); });
+    bindView("view.zoomOut", [](CanvasView* c) { c->zoomStep(-1, c->viewCentre()); });
+    bindView("view.rotateCCW", [](CanvasView* c) { c->rotateBy(-CanvasView::kRotateStepDeg); });
+    bindView("view.rotateCW", [](CanvasView* c) { c->rotateBy(CanvasView::kRotateStepDeg); });
+    bindView("view.scale100", [](CanvasView* c) { c->actualPixels(); });
+    bindView("view.fit", [](CanvasView* c) { c->fitToWindow(); });
+    bindView("view.resetPosition", [this](CanvasView* c) { c->resetPosition(m_options->values().fitOnResetPosition); });
+    bindView("view.resetAngle", [](CanvasView* c) { c->resetAngle(); });
+    bindView("view.flip", [](CanvasView* c) { c->toggleFlip(); });
 }
 
 void MainWindow::rebuildViewList(QMenu* viewMenu) {
@@ -726,7 +736,10 @@ void MainWindow::rebuildViewList(QMenu* viewMenu) {
         auto* a = new QAction(QStringLiteral("%1 %2 (%3)").arg(i + 1).arg(name, view_text::zoomText(c->zoom())), viewMenu);
         a->setCheckable(true);
         a->setChecked(i == m_tabs->currentIndex());
-        connect(a, &QAction::triggered, this, [this, i] { m_tabs->setCurrentIndex(i); });
+        connect(a, &QAction::triggered, this, [this, i] {
+            withCanvas([](CanvasView* current) { current->acceptShape(); });
+            m_tabs->setCurrentIndex(i);
+        });
         viewMenu->addAction(a);
         m_viewListActions.push_back(a);
     }
@@ -923,8 +936,8 @@ void MainWindow::registerKeyCommands() {
             },
             Enable::Always);
 
-    bind("view.zoomInAtCursor", [this] { withCanvas([](CanvasView* c) { c->zoomStep(1, c->zoomAnchor()); }); });
-    bind("view.zoomOutAtCursor", [this] { withCanvas([](CanvasView* c) { c->zoomStep(-1, c->zoomAnchor()); }); });
+    bindView("view.zoomInAtCursor", [](CanvasView* c) { c->zoomStep(1, c->zoomAnchor()); });
+    bindView("view.zoomOutAtCursor", [](CanvasView* c) { c->zoomStep(-1, c->zoomAnchor()); });
     bind("view.next", [this] { m_tabs->selectNextTab(); });
     bind("view.previous", [this] { m_tabs->selectPreviousTab(); });
 

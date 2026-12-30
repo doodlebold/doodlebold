@@ -61,6 +61,8 @@ add_library(doodlebold_core STATIC
   core/effects/PluginFilter.cpp core/effects/PluginFilter.h
   core/io/DoodleFormat.cpp core/io/DoodleFormat.h
   core/io/ReplacingFile.cpp core/io/ReplacingFile.h
+  core/io/FileSwap.cpp core/io/FileSwap.h
+  core/io/FilePath.cpp core/io/FilePath.h
   core/io/ModelledTileCodec.cpp core/io/ModelledTileCodec.h
   core/io/SplitTileCodec.cpp core/io/SplitTileCodec.h
   core/io/ByteIO.h
@@ -154,6 +156,7 @@ add_library(doodlebold_core STATIC
   core/timelapse/TimelapseReplay.cpp core/timelapse/TimelapseReplay.h
   core/ffmpeg/ExternalProcess.cpp core/ffmpeg/ExternalProcess.h
   core/ffmpeg/Ffmpeg.cpp core/ffmpeg/Ffmpeg.h
+  core/ffmpeg/FfmpegOutput.cpp core/ffmpeg/FfmpegOutput.h
   core/ffmpeg/FrameEncoder.cpp core/ffmpeg/FrameEncoder.h
   core/view/MipmapChain.cpp core/view/MipmapChain.h
   core/view/ViewNavigator.cpp core/view/ViewNavigator.h

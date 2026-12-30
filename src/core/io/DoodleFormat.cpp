@@ -8,6 +8,8 @@
 #include "core/io/SplitTileCodec.h"
 #include "core/io/ByteIO.h"
 #include "core/io/Inflate.h"
+#include "core/io/FilePath.h"
+#include "core/io/FileSwap.h"
 #include "core/io/ReplacingFile.h"
 #include "core/raster/TileSum.h"
 #include "core/timelapse/TimelapseFile.h"
@@ -750,12 +752,24 @@ bool hasComposites(const Animation& a) {
     return !a.composites.empty();
 }
 
+// A plain hold longer than one set by hand (AnimationFrame::maxHold), left by a frame that was on Hold Always: its beats, whole, beside
+// the "hold" or "beats" cut to what every reader takes. Builds from before it leave it out and show the frame for the cut hold, as the
+// builds that wrote no such key cut it for good.
+constexpr char kFullHold[] = "fullHold";
+
+// A frame's hold under `key`. Hold Always works its own out again as the file opens, so only its cut one is written.
+void writeHold(QJsonObject& fo, const char* key, const AnimationFrame& f) {
+    fo[QLatin1String(key)] = std::min(f.hold, f.maxHold());
+    if (f.hold > f.maxHold() && !f.holdAlways)
+        fo[QLatin1String(kFullHold)] = f.hold;
+}
+
 // A block (kCompositesVersion). Its beats have a key of their own, not cut to a frame's hold: they go past it.
 QJsonObject blockToJson(const AnimationFrame& f) {
     QJsonObject fo;
     fo[QLatin1String("id")] = f.id;
     fo[QLatin1String("composite")] = f.composite;
-    fo[QLatin1String("beats")] = std::min(f.hold, AnimationFrame::kMaxBlockBeats);  // past it only held always: worked out on opening
+    writeHold(fo, "beats", f);
     if (f.holdAlways)
         fo[QLatin1String("holdAlways")] = true;
     return fo;
@@ -766,8 +780,7 @@ QJsonObject frameToJson(const AnimationFrame& f) {
         return blockToJson(f);
     QJsonObject fo;
     fo[QLatin1String("id")] = f.id;
-    // A Hold Always frame's hold is worked out again as the file opens; the written one stays in the range every reader takes.
-    fo[QLatin1String("hold")] = std::min(f.hold, AnimationFrame::kMaxHold);
+    writeHold(fo, "hold", f);
     if (f.holdAlways)
         fo[QLatin1String("holdAlways")] = true;  // older readers, 0.1.4's among them, leave it out: a plain hold
     fo[QLatin1String("currentLayer")] = static_cast<qint64>(f.current.value());
@@ -1263,11 +1276,19 @@ struct OlderParts {
     std::vector<std::pair<int, int>> pictures;  // frame id, the video's picture it showed
 };
 
+// What writeHold wrote for `f`, whose `composite` is read.
+int parseHold(const QJsonObject& fo, ManifestReader& m, const char* key, const AnimationFrame& f) {
+    const auto cut = static_cast<int>(m.integer(fo, key, 1, f.maxHold()));
+    if (!fo.contains(QLatin1String(kFullHold)))
+        return cut;
+    return static_cast<int>(m.integer(fo, kFullHold, f.maxHold() + 1, file_limits::kMaxTrackBeats));
+}
+
 // A block, which plays one of `composites` (their ids). Null where no block may be: in a file from before composites, and
 // Nested composites: inside one, so no composite can come to play itself. A version that allows it must look for such loops here.
 void parseBlock(const QJsonObject& fo, ManifestReader& m, const QSet<int>* composites, AnimationFrame& f) {
     f.composite = static_cast<int>(m.integer(fo, "composite", 1, 0x7FFFFFFF));
-    f.hold = static_cast<int>(m.integer(fo, "beats", 1, AnimationFrame::kMaxBlockBeats));
+    f.hold = parseHold(fo, m, "beats", f);
     if (!composites || !composites->contains(f.composite) || fo.contains(QLatin1String("layers")))
         m.fail(QStringLiteral("(composite block)"));
 }
@@ -1285,7 +1306,7 @@ bool parseFrame(const QJsonObject& fo, TreeBuilder& builder, ManifestReader& m, 
         return m.ok;
     }
     f.id = static_cast<int>(m.integer(fo, "id", 1, kMaxFrames * 100));
-    f.hold = static_cast<int>(m.integer(fo, "hold", 1, AnimationFrame::kMaxHold));
+    f.hold = parseHold(fo, m, "hold", f);
     f.current = LayerId(static_cast<std::uint32_t>(m.integer(fo, "currentLayer", 0, 0xFFFFFFFFLL)));
     if (older && fo.contains(QLatin1String("picture")))  // a frame of an older file's video track
         older->pictures.emplace_back(f.id, static_cast<int>(m.integer(fo, "picture", -1, 0x7FFFFFFF)));
@@ -1307,10 +1328,16 @@ bool parseFrames(const QJsonValue& value, TreeBuilder& builder, ManifestReader& 
         m.fail(QStringLiteral("(animation frames)"));
         return false;
     }
+    std::int64_t beats = 0;
     for (const auto& fv : value.toArray()) {
         AnimationFrame f;
         if (!parseFrame(fv.toObject(), builder, m, frameIds, f, older, composites))
             return false;
+        beats += f.hold;
+        if (beats > file_limits::kMaxTrackBeats) {  // before anything counts them in an int
+            m.fail(QStringLiteral("(animation frames)"));
+            return false;
+        }
         t.frames.push_back(std::move(f));
     }
     return true;
@@ -1939,14 +1966,16 @@ FileResult<Patterns> readPatternChunks(QIODevice& device, const std::vector<List
     return out;
 }
 
-// Set on the thread reading a recovery copy back to check it (checkReadBack): its tiles are decoded giving way to a stroke being
-// painted (parallelForGivingWay), as the copy's writing does, since the copy is made in the background while the painter works.
-// Save, which the painter waits for, and opening use every core. Kept by the thread, as the frames read back reach the decoding
-// through their loader (FrameLayers::peek), the same one that frames opened on demand use on other threads.
-thread_local bool t_decodeGivingWay = false;
+// Set on the thread reading a recovery copy back to check it (checkReadBack). Kept by the thread, as the frames read back reach the
+// decoding through their loader (FrameLayers::peek), the same one that frames opened on demand use on other threads.
+// - Its tiles are decoded giving way to a stroke being painted (parallelForGivingWay), as the copy's writing does, since the copy is
+//   made in the background while the painter works. Save, which the painter waits for, and opening use every core.
+// - A frame it can't read isn't told to the painter: a save replaced the file the copy points into since it was written, so the copy is
+//   refused, while the canvas's own frames read from the new file.
+thread_local bool t_checkingCopy = false;
 
 template <typename F> void decodeEach(int n, F&& f) {
-    if (t_decodeGivingWay)
+    if (t_checkingCopy)
         parallelForGivingWay(n, std::forward<F>(f));
     else
         parallelFor(n, std::forward<F>(f));
@@ -2207,17 +2236,34 @@ FileResult<Chunk> readChunk(QIODevice& device) {
 
 }
 
+namespace {
+
+DoodleFormat::SaveFaults& saveFaults() {
+    static DoodleFormat::SaveFaults faults;
+    return faults;
+}
+
+// Whether saved files are held open for their frames (kHoldsSavedFiles), but where a test has them closed.
+bool holdsSavedFiles() {
+    return DoodleFormat::kHoldsSavedFiles && !saveFaults().closesFiles;
+}
+
+}
+
 // A .doodle file frames are read from later: the one a canvas was opened from (opening on demand), or saved to
 // (saveKeepingFrames), as it was then. Held open where DoodleFormat::kHoldsSavedFiles says, so it stays readable however its path
-// changes. A read checks the file is still as it was (its size and modification time, of the held file itself where held).
+// changes. A read checks the file is still as it was (its size and modification time, of the held file itself where held), and waits while
+// a save replaces a file (io::FileReading).
 class SavedFile {
 public:
     static std::shared_ptr<SavedFile> open(const QString& path) {
+        const io::FileReading reading;
         auto file = std::make_shared<SavedFile>();
         file->m_path = path;
+        file->m_key = io::pathKey(path);
         QFile perRead(path);
         QFile* in = &perRead;
-        if constexpr (DoodleFormat::kHoldsSavedFiles) {
+        if (holdsSavedFiles()) {
             file->m_held = std::make_unique<QFile>(path);
             in = file->m_held.get();
         }
@@ -2238,6 +2284,7 @@ public:
 
     // The bytes from `at` to `end`; nothing if the file has changed or gone since it was opened.
     std::optional<QByteArray> read(qint64 at, qint64 end) {
+        const io::FileReading reading;
         const std::scoped_lock lock(m_mutex);  // one seek and read at a time on the held file
         QFile perRead(m_path);
         QFile* in = opened(perRead);
@@ -2252,6 +2299,7 @@ public:
     // The CRCs of the chunks from `at` to `end`, read from their trailers; nothing if the file has changed or gone, or the range
     // isn't whole chunks.
     std::optional<std::vector<std::uint32_t>> chunkCrcs(qint64 at, qint64 end) {
+        const io::FileReading reading;
         const std::scoped_lock lock(m_mutex);
         QFile perRead(m_path);
         QFile* in = opened(perRead);
@@ -2286,6 +2334,7 @@ public:
     int frames() const { return m_frames.load(); }
 
     const QString& path() const { return m_path; }
+    const QString& key() const { return m_key; }  // io::pathKey, worked out once for all its frames
 
 private:
     // The file to read, if it is still as it was: the held one, or `perRead` opened now. Under m_mutex.
@@ -2300,6 +2349,7 @@ private:
     }
 
     QString m_path;
+    QString m_key;
     qint64 m_size = 0;
     QDateTime m_modified;
     std::uint32_t m_version = 0;
@@ -2340,26 +2390,19 @@ using CompareLayer = std::function<bool(LayerNode& read)>;
 std::optional<FileError> readPixelsOf(QIODevice& device, std::vector<LayerNode>& nodes, QSize canvas, file_limits::DecodeBudget& budget,
                                       TileSource* source = nullptr, const CompareLayer* compare = nullptr);
 
-// The frames whose copy is each file (opened from it, or saved to it), by its absolute path, for a save over it to read first where
+// The frames whose copy is each file (opened from it, or saved to it), by its one name whatever path it was opened or saved by
+// (io::pathKey: a file opened as WALKAN~1.DOO and saved over by its long name has the same frames), for a save over it to read first where
 // files aren't held open: those of every canvas, the undo steps' too.
 std::mutex s_waitingMutex;
-std::map<QString, std::vector<std::weak_ptr<const FrameLayers>>> s_waiting;  // under s_waitingMutex, by waitingKey
+std::map<QString, std::vector<std::weak_ptr<const FrameLayers>>> s_waiting;  // under s_waitingMutex
 
-// Windows names a file the same in any letter case, so there a file opened as C:\Art\WALK.doodle and saved over as
-// C:\Art\walk.doodle must find the same frames: the list goes by the name in one case.
-QString waitingKey(const QString& path) {
-#ifdef Q_OS_WIN
-    return path.toCaseFolded();
-#else
-    return path;
-#endif
-}
-
-void noteWaiting(const QString& path, const FrameHandle& handle) {
+void noteWaiting(const SavedFile& file, const FrameHandle& handle) {
+    if (t_checkingCopy)  // gone once compared; a save meanwhile would read them all, and tell the painter of any it finds replaced
+        return;
     if (const std::shared_ptr<const FrameFileRef> ref = handle->fileRef())
         ref->file->addFrame();
     const std::scoped_lock lock(s_waitingMutex);
-    std::vector<std::weak_ptr<const FrameLayers>>& list = s_waiting[waitingKey(path)];
+    std::vector<std::weak_ptr<const FrameLayers>>& list = s_waiting[file.key()];
     std::erase_if(list, [](const auto& h) { return h.expired(); });
     list.push_back(handle);
 }
@@ -2371,8 +2414,9 @@ void noteWaiting(const QString& path, const FrameHandle& handle) {
 void readWaitingFrames(const QString& path, const std::unordered_set<const FrameLayers*>& written = {}) {
     std::vector<FrameHandle> handles;
     {
+        const QString key = io::pathKey(path);
         const std::scoped_lock lock(s_waitingMutex);
-        const auto found = s_waiting.find(waitingKey(path));
+        const auto found = s_waiting.find(key);
         if (found == s_waiting.end())
             return;
         std::vector<std::weak_ptr<const FrameLayers>> kept;
@@ -2404,14 +2448,14 @@ void readWaitingFrames(const QString& path, const std::unordered_set<const Frame
 // and reading most of it into the store would make the save take about as long again.
 constexpr double kCopyOutShare = 0.25;
 
-// After a save over `path` where files are held open: the frames that still read from a version it replaced (an undo step's
+// After a save made `current` where files are held open: the frames that still read from a version it replaced (an undo step's
 // only) keep that whole file on disk, deleted from its folder. When they are a small share of it they are read into the store,
 // and the old file goes with the last of them.
-void releaseReplaced(const QString& path, const std::shared_ptr<SavedFile>& current) {
+void releaseReplaced(const std::shared_ptr<SavedFile>& current) {
     std::map<const SavedFile*, std::vector<FrameHandle>> pinning;
     {
         const std::scoped_lock lock(s_waitingMutex);
-        const auto found = s_waiting.find(waitingKey(path));
+        const auto found = s_waiting.find(current->key());
         if (found == s_waiting.end())
             return;
         std::erase_if(found->second, [](const auto& h) { return h.expired(); });
@@ -2438,7 +2482,7 @@ void releaseReplaced(const QString& path, const std::shared_ptr<SavedFile>& curr
 FrameLayers::Loader loaderOf(const std::shared_ptr<SavedFile>& file, qint64 at, qint64 end, QSize canvas) {
     return [file, at, end, canvas](const FrameNodes& outline) -> std::optional<FrameNodes> {
         const auto unreadable = [&file]() -> std::optional<FrameNodes> {
-            if (const std::shared_ptr<FrameStore> store = FrameStore::shared())
+            if (const std::shared_ptr<FrameStore> store = FrameStore::shared(); store && !t_checkingCopy)
                 store->tellFileUnreadable(file->path());
             return std::nullopt;
         };
@@ -2591,7 +2635,7 @@ bool markVersion(QIODevice& device, std::uint32_t to) {
 }
 
 void DoodleFormat::readFramesWaitingIn(const QString& path) {
-    readWaitingFrames(QFileInfo(path).absoluteFilePath());
+    readWaitingFrames(path);
 }
 
 bool DoodleFormat::recognizes(QIODevice& device) const {
@@ -2879,13 +2923,13 @@ FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::v
     QString replacing = target;
     if (const auto* file = qobject_cast<const QFileDevice*>(&device); replacing.isEmpty() && file)
         replacing = file->fileName();
-    if (!DoodleFormat::kHoldsSavedFiles && !replacing.isEmpty()) {
+    if (!holdsSavedFiles() && !replacing.isEmpty()) {
         std::unordered_set<const FrameLayers*> writing;
         if (written)
             for (const animation_ops::FramePlace& place : animation_ops::everyFrame(content.state.animation))
                 if (place.frame().layers)
                     writing.insert(place.frame().layers.get());
-        readWaitingFrames(QFileInfo(replacing).absoluteFilePath(), writing);
+        readWaitingFrames(replacing, writing);
     }
     ByteWriter head(ByteOrder::Little);
     head.bytes(reinterpret_cast<const char*>(kMagic.data()), kMagic.size());
@@ -3099,11 +3143,6 @@ FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::v
 
 namespace {
 
-DoodleFormat::SaveFaults& saveFaults() {
-    static DoodleFormat::SaveFaults faults;
-    return faults;
-}
-
 // Whether two images hold the same pixels: the same size, and the same tiles where either holds anything (an all-zero tile is as
 // good as none, as files leave those out).
 bool sameImage(const TiledImage& a, const TiledImage& b) {
@@ -3270,8 +3309,9 @@ std::optional<QString> differenceAfterReading(const DocumentContent& written, bo
 
 // Forgets the frames a reading of `path` left noted as waiting in it (noteWaiting): a temporary file read back and gone.
 void forgetWaiting(const QString& path) {
+    const QString key = io::pathKey(path);
     const std::scoped_lock lock(s_waitingMutex);
-    s_waiting.erase(waitingKey(QFileInfo(path).absoluteFilePath()));
+    s_waiting.erase(key);
 }
 
 // The temporary file read back whole through the reader (a recovery copy's as one, following its references) and compared with
@@ -3284,13 +3324,13 @@ std::optional<FileError> checkReadBack(const DocumentContent& content, const io:
     const DocumentContent written = asWritten(content, crop);
     std::optional<FileError> problem;
     {
-        struct GivingWay {  // a recovery copy's reading (`references`), on this thread, while it lasts
-            bool was = std::exchange(t_decodeGivingWay, true);
-            ~GivingWay() { t_decodeGivingWay = was; }
+        struct CheckingCopy {  // a recovery copy's reading (`references`), on this thread, while it lasts
+            bool was = std::exchange(t_checkingCopy, true);
+            ~CheckingCopy() { t_checkingCopy = was; }
         };
-        std::optional<GivingWay> givingWay;
+        std::optional<CheckingCopy> checkingCopy;
         if (references)
-            givingWay.emplace();
+            checkingCopy.emplace();
         ReadCheck check(written);
         QFile in(out.temporaryPath());
         const FileResult<LoadedDocument> back = in.open(QIODevice::ReadOnly)
@@ -3319,9 +3359,11 @@ std::optional<FileError> checkReadBack(const DocumentContent& content, const io:
 
 // Writes the canvas to a temporary file beside `path` (io::ReplacingFile), reads it back whole and compares it with what was
 // written, and only then puts it in place of the file at `path`. Anything that fails keeps the old file as it was and removes the
-// temporary one. `references`: a recovery copy's frames may point into saved files; `crop`: Save's, the canvas part alone.
-FileResult<> saveSafely(const DocumentContent& content, const QString& path, std::vector<WrittenFrame>* written, bool references,
-                        bool crop) {
+// temporary one. `references`: a recovery copy's frames may point into saved files; `crop`: Save's, the canvas part alone. `swap`: made
+// just before the file is replaced, for the caller to end once the frames know the new file; none for a recovery copy, which no frame is
+// read from.
+FileResult<> saveSafely(const DocumentContent& content, const QString& path, std::vector<WrittenFrame>* written, bool references, bool crop,
+                        std::optional<io::FileSwap>* swap) {
     io::ReplacingFile out(path);
     QString why;
     const auto cannot = [&why] { return FileResult<>::failure({FileError::Kind::CannotWrite, why}); };
@@ -3335,6 +3377,12 @@ FileResult<> saveSafely(const DocumentContent& content, const QString& path, std
         saveFaults().written(out.temporaryPath());
     if (auto problem = checkReadBack(content, out, references, crop))
         return FileResult<>::failure(*problem);
+    if (swap)
+        swap->emplace();
+    if (saveFaults().replacing && !saveFaults().replacing(out.target())) {
+        why = QStringLiteral("(a test had the replacing fail)");
+        return cannot();
+    }
     if (!out.replace(&why))
         return cannot();
     out.removeLeftovers();
@@ -3348,7 +3396,7 @@ FileResult<> DoodleFormat::write(const DocumentContent& content, QIODevice& devi
 }
 
 FileResult<> DoodleFormat::writeRecoveryCopy(const DocumentContent& content, const QString& path) {
-    return saveSafely(content, path, nullptr, true, false);
+    return saveSafely(content, path, nullptr, true, false, nullptr);
 }
 
 std::size_t DoodleFormat::animationTileBytes(const Tile& tile) {
@@ -3370,22 +3418,23 @@ void DoodleFormat::setSaveFaultsForTests(SaveFaults faults) {
 
 FileResult<> DoodleFormat::saveKeepingFrames(const DocumentContent& content, const QString& path) {
     std::vector<WrittenFrame> written;
-    if (auto done = saveSafely(content, path, &written, false, true); !done)
+    std::optional<io::FileSwap> swap;
+    if (auto done = saveSafely(content, path, &written, false, true, &swap); !done)
         return done;
     if (written.empty() || !FrameStore::shared())
         return {};
-    const QString absolute = QFileInfo(path).absoluteFilePath();
-    const std::shared_ptr<SavedFile> saved = SavedFile::open(absolute);
+    const std::shared_ptr<SavedFile> saved = SavedFile::open(QFileInfo(path).absoluteFilePath());
     if (!saved)
         return {};  // saved, but not readable again: the frames keep the copies they have
     for (const WrittenFrame& w : written) {
         std::optional<std::vector<std::uint32_t>> crcs = saved->chunkCrcs(w.at, w.end);
         auto ref = crcs ? std::make_shared<FrameFileRef>(FrameFileRef{saved, w.at, w.end, std::move(*crcs)}) : nullptr;
         w.handle->keepIn(loaderOf(saved, w.at, w.end, content.size()), std::move(ref));
-        noteWaiting(absolute, w.handle);
+        noteWaiting(*saved, w.handle);
     }
-    if constexpr (kHoldsSavedFiles)
-        releaseReplaced(absolute, saved);
+    swap.reset();
+    if (holdsSavedFiles())
+        releaseReplaced(saved);
     return {};
 }
 
@@ -3535,7 +3584,7 @@ FileResult<LoadedDocument> readDoodle(QIODevice& device, bool references, ReadCh
                     const qint64 at = pointed.ref->at, end = pointed.ref->end;
                     frame.layers = FrameLayers::fromFile(std::move(nodes), pointed.drawn, loaderOf(from, at, end, content.size()),
                                                          std::make_shared<FrameFileRef>(std::move(*pointed.ref)));
-                    noteWaiting(from->path(), frame.layers);
+                    noteWaiting(*from, frame.layers);
                 } else {
                     // Its file isn't as it was: the frame comes back blank, so the canvas can still be saved; the notes say so.
                     ++unrecovered[pointed.fileIndex];
@@ -3554,7 +3603,7 @@ FileResult<LoadedDocument> readDoodle(QIODevice& device, bool references, ReadCh
                 auto ref = std::make_shared<FrameFileRef>(FrameFileRef{file, at, end, std::move(skipped.value().crcs)});
                 frame.layers = FrameLayers::fromFile(std::move(nodes), skipped.value().drawn, loaderOf(file, at, end, content.size()),
                                                      std::move(ref));
-                noteWaiting(file->path(), frame.layers);
+                noteWaiting(*file, frame.layers);
                 continue;
             }
             if (auto failed = readPixels(nodes))

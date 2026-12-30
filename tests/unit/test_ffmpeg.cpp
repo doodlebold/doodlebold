@@ -2,12 +2,15 @@
 #include "core/animation/AnimationVideo.h"
 #include "core/ffmpeg/Ffmpeg.h"
 #include "core/ffmpeg/FrameEncoder.h"
+#include "ExportTestSupport.h"
 #include "FfmpegTestSupport.h"
 
 #include <QFile>
 #include <QFileInfo>
+#include <QRandomGenerator>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QThread>
 
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
@@ -341,6 +344,113 @@ TEST(FramePipes, EncodesFramesAndProbesTheFile) {
     EXPECT_FALSE(info->hasAudio);
 }
 
+namespace {
+
+constexpr int kNoiseFrames = 8;
+
+// A video of noise, some kilobytes, started over `output`: `frames` of it given, the end not yet asked for.
+bool writeNoise(FrameEncoder& encoder, const QString& output, int frames) {
+    EncodeSettings s;
+    s.output = output;
+    s.size = QSize(64, 48);
+    s.rate = {kNoiseFrames, 1};
+    if (!encoder.start(s, {}))
+        return false;
+    QRandomGenerator random(1);
+    for (int i = 0; i < frames; ++i) {
+        QImage noise(s.size, QImage::Format_RGBA8888);
+        random.fillRange(reinterpret_cast<quint32*>(noise.bits()), noise.width() * noise.height());
+        if (!encoder.write(noise))
+            return false;
+    }
+    return true;
+}
+
+// To its end, or cancelled if FFmpeg won't start or take a frame.
+bool encodeNoise(FrameEncoder& encoder, const QString& output) {
+    if (writeNoise(encoder, output, kNoiseFrames))
+        return encoder.finish();
+    encoder.cancel();
+    return false;
+}
+
+}
+
+TEST(VideoOverAFile, GoodExportReplacesIt) {
+    const auto& tools = test::systemFfmpeg();
+    if (!tools)
+        GTEST_SKIP() << "no FFmpeg on this machine";
+    for (const QString& name : test::namesToReplace(QStringLiteral(".mp4"))) {
+        const test::OldFile old(name);
+        FrameEncoder encoder(*tools);
+        ASSERT_TRUE(encodeNoise(encoder, old.path())) << name.toStdString() << ": " << encoder.errorText().toStdString();
+        const auto info = test::probeClip(*tools, old.path());
+        ASSERT_TRUE(info) << name.toStdString();
+        EXPECT_NEAR(info->duration, 1.0, 0.1);
+        EXPECT_TRUE(old.alone()) << name.toStdString();
+    }
+}
+
+TEST(VideoOverAFile, UnstartedFfmpegKeepsIt) {
+    const test::OldFile old(QStringLiteral("old.mp4"));
+    FfmpegTools tools;
+    tools.ffmpeg = QDir(old.folder()).filePath(QStringLiteral("no such program"));
+    tools.encoders = {QStringLiteral("libx264")};
+    FrameEncoder encoder(tools);
+    EXPECT_FALSE(encodeNoise(encoder, old.path()));
+    EXPECT_TRUE(old.untouched());
+    EXPECT_TRUE(old.alone());
+}
+
+#ifndef Q_OS_WIN
+TEST(VideoOverAFile, CancelKeepsIt) {
+    constexpr int kLooks = 500;  // 5 s in all for the stand-in to write its part, which takes some ms
+    constexpr int kLookEveryMs = 10;
+    for (const bool dropped : {false, true}) {  // cancelled, and only let go of
+        QTemporaryDir programs;
+        const test::StoppingFfmpeg ffmpeg(programs.path(), test::StoppingFfmpeg::kNeverEnds);
+        const test::OldFile old(QStringLiteral("old.mp4"));
+        {
+            FrameEncoder encoder(ffmpeg.tools());
+            // One frame, 12 kB: the stand-in reads none, and a pipe holds 64 kB before a write waits.
+            ASSERT_TRUE(writeNoise(encoder, old.path(), 1)) << encoder.errorText().toStdString();
+            for (int i = 0; i < kLooks && !ffmpeg.wrote(); ++i)
+                QThread::msleep(kLookEveryMs);
+            ASSERT_TRUE(ffmpeg.wrote());
+            if (!dropped)
+                encoder.cancel();
+        }
+        EXPECT_TRUE(old.untouched()) << dropped;
+        EXPECT_TRUE(old.alone()) << dropped;
+    }
+}
+
+TEST(VideoOverAFile, FailedFfmpegKeepsIt) {
+    for (const char* stop : {test::StoppingFfmpeg::kFails, test::StoppingFfmpeg::kIsKilled}) {
+        QTemporaryDir programs;
+        const test::StoppingFfmpeg ffmpeg(programs.path(), stop);
+        const test::OldFile old(QStringLiteral("old.mp4"));
+        FrameEncoder encoder(ffmpeg.tools());
+        EXPECT_FALSE(encodeNoise(encoder, old.path())) << stop;
+        EXPECT_TRUE(ffmpeg.wrote()) << stop;
+        EXPECT_TRUE(old.untouched()) << stop;
+        EXPECT_TRUE(old.alone()) << stop;
+    }
+}
+
+TEST(VideoOverAFile, FullDiskKeepsIt) {
+    const auto& tools = test::systemFfmpeg();
+    if (!tools)
+        GTEST_SKIP() << "no FFmpeg on this machine";
+    QTemporaryDir programs;
+    const test::OldFile old(QStringLiteral("old.mp4"));
+    FrameEncoder encoder(test::ffmpegOnAFullDisk(*tools, programs.path()));
+    EXPECT_FALSE(encodeNoise(encoder, old.path()));
+    EXPECT_TRUE(old.untouched());
+    EXPECT_TRUE(old.alone());
+}
+#endif
+
 TEST(SoundFilePlan, CutsAndPadsTheFileToThePicture) {
     const AudioPlan plan = soundFilePlan(QStringLiteral("/s/a.mp3"), 10.0, 4.0);
     ASSERT_EQ(plan.inputs, QStringList{QStringLiteral("/s/a.mp3")});
@@ -429,7 +539,9 @@ TEST(FfmpegInput, EveryInputReadsLocalFilesOnly) {
         return white;
     };
     Animation animation;
-    (void)exportAnimation(tools, planAnimationExport(animation, size), {}, soundFilePlan(file, 1.0, 1.0), picture, {});
+    EncodeSettings video;
+    video.output = dir.filePath(QStringLiteral("b.mp4"));
+    (void)exportAnimation(tools, planAnimationExport(animation, size), video, soundFilePlan(file, 1.0, 1.0), picture, {});
     GifExportPlan gif;
     gif.size = size;
     gif.pictures = {{0, 10}};

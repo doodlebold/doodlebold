@@ -1843,6 +1843,150 @@ TEST(AnimationFile, HoldAlwaysSurvivesSaving) {
 
 namespace {
 
+constexpr int kLongEnd = 2 * AnimationFrame::kMaxHold;  // the beats of longBackground's drawings, past what one hold set by hand may be
+
+// Two drawings held as long as may be on the lower track, and over them one held always, so for kLongEnd beats; the upper track current.
+void longBackground(Document& doc) {
+    twoTracks(doc);
+    ASSERT_TRUE(doc.setHoldAlways(0, true));
+    ASSERT_TRUE(doc.goToCell(0, 0));
+    ASSERT_TRUE(doc.setFramesHold({0, 1}, AnimationFrame::kMaxHold));
+    ASSERT_TRUE(doc.goToCell(1, 0));
+}
+
+std::vector<std::vector<int>> holdsOfTracks(const Animation& a) {
+    std::vector<std::vector<int>> out;
+    for (const AnimationTrack& t : a.tracks) {
+        out.emplace_back();
+        for (const AnimationFrame& f : t.frames)
+            out.back().push_back(f.hold);
+    }
+    return out;
+}
+
+// One frame of a written file, as `change` leaves it.
+QByteArray withFrame(const QByteArray& file, int track, int frame, const std::function<void(QJsonObject&)>& change) {
+    return asVersion(file, file[8], [&](QJsonObject& a) {
+        QJsonArray tracks = a.value(QStringLiteral("tracks")).toArray();
+        QJsonObject t = tracks[track].toObject();
+        QJsonArray frames = t.value(QStringLiteral("frames")).toArray();
+        QJsonObject f = frames[frame].toObject();
+        change(f);
+        frames[frame] = f;
+        t[QStringLiteral("frames")] = frames;
+        tracks[track] = t;
+        a[QStringLiteral("tracks")] = tracks;
+    });
+}
+
+}
+
+// A frame that stops being held always keeps the length it had, past a hold set by hand, however it stops and wherever it is copied:
+// the file gives every frame the hold it shows for, and undo what was there before.
+TEST(AnimationFile, LongPlainHoldsAreSaved) {
+    const struct {
+        const char* name;
+        std::function<bool(Document&)> run;
+    } kWays[] = {
+        {"a frame after it", [](Document& d) { return d.newFrame().ok(); }},
+        {"Hold Always off", [](Document& d) { return d.setHoldAlways(0, false).ok(); }},
+        {"duplicated", [](Document& d) { return d.duplicateFrames({0}).ok(); }},
+        {"pasted", [](Document& d) { return d.pasteFrames(animation_ops::copiedFrames(d.state(), {0}), 0).ok(); }},
+        {"off, then its track duplicated", [](Document& d) { return d.setHoldAlways(0, false).ok() && d.duplicateTrack(1).ok(); }},
+    };
+    for (const auto& way : kWays) {
+        SCOPED_TRACE(way.name);
+        Document doc(QSize(32, 32), Qt::white);
+        longBackground(doc);
+        const std::vector<std::vector<int>> before = holdsOfTracks(doc.animation());
+        const int steps = doc.undoStack()->count();
+        ASSERT_TRUE(way.run(doc));
+        EXPECT_FALSE(frameOf(doc, 1, 0).holdAlways);
+        ASSERT_EQ(frameOf(doc, 1, 0).hold, kLongEnd);
+        doodlebold::testing::expectSavesSafely(doc.content());
+        const auto loaded = parse(saved(doc.content()));
+        ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+        doodlebold::testing::expectSavesSafely(loaded.value().content);
+        EXPECT_EQ(holdsOfTracks(loaded.value().content.state.animation), holdsOfTracks(doc.animation()));
+        while (doc.undoStack()->count() > 0 && doc.undoStack()->index() > steps)
+            ASSERT_TRUE(doc.undo());
+        EXPECT_EQ(holdsOfTracks(doc.animation()), before);
+        EXPECT_TRUE(frameOf(doc, 1, 0).holdAlways);
+    }
+}
+
+// The playhead in the part of a long hold past kMaxHold, after which another frame comes: cut in the file, the hold would put that frame
+// under the playhead.
+TEST(AnimationFile, LongHoldKeepsThePlayhead) {
+    Document doc(QSize(32, 32), Qt::white);
+    longBackground(doc);
+    ASSERT_TRUE(doc.newFrame());
+    ASSERT_TRUE(doc.goToBeat(kLongEnd - 1));
+    ASSERT_EQ(doc.animation().tracks[1].current, 0);
+    doodlebold::testing::expectSavesSafely(doc.content());
+    const auto loaded = parse(saved(doc.content()));
+    ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    EXPECT_EQ(loaded.value().content.state.animation.beat, kLongEnd - 1);
+    EXPECT_EQ(loaded.value().content.state.animation.tracks[1].current, 0);
+}
+
+// The long hold is beside one that builds from before it take, at the version they read, and only where it is needed: without it, as in
+// the files they wrote, the frame opens for the cut hold as it always has.
+TEST(AnimationFile, OlderBuildsTakeLongHolds) {
+    const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier version's files
+    Document doc(QSize(32, 32), Qt::white);
+    longBackground(doc);
+    const QString key = QStringLiteral("fullHold");
+    withFrame(saved(doc.content()), 1, 0, [&](QJsonObject& f) { EXPECT_FALSE(f.contains(key)) << "held always"; });
+    ASSERT_TRUE(doc.newFrame());
+    const QByteArray bytes = saved(doc.content());
+    EXPECT_EQ(quint8(bytes[8]), DoodleFormat::kAnimationVersion);
+    withFrame(bytes, 0, 0, [&](QJsonObject& f) { EXPECT_FALSE(f.contains(key)) << "as long as one set by hand"; });
+    const QByteArray older = withFrame(bytes, 1, 0, [&](QJsonObject& f) {
+        EXPECT_EQ(f.value(QStringLiteral("hold")).toInt(), AnimationFrame::kMaxHold);
+        EXPECT_EQ(f.value(key).toInt(), kLongEnd);
+        f.remove(key);
+    });
+    const auto loaded = parse(older);
+    ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    EXPECT_EQ(loaded.value().content.state.animation.tracks[1].frames[0].hold, AnimationFrame::kMaxHold);
+}
+
+// Holds no save writes: one that needs no key of its own, one longer than a track may last, and ones that are so together.
+TEST(AnimationFile, WrongLongHoldsAreRefused) {
+    Document doc(QSize(32, 32), Qt::white);
+    longBackground(doc);
+    ASSERT_TRUE(doc.newFrame());
+    const QByteArray bytes = saved(doc.content());
+    const auto withHold = [&](const QJsonValue& hold) {
+        return withFrame(bytes, 1, 0, [&](QJsonObject& f) { f[QStringLiteral("fullHold")] = hold; });
+    };
+    EXPECT_TRUE(parse(withHold(file_limits::kMaxTrackBeats - 1)));  // and the frame after it, of one beat
+    EXPECT_FALSE(parse(withHold(file_limits::kMaxTrackBeats)));
+    EXPECT_FALSE(parse(withHold(file_limits::kMaxTrackBeats + 1)));
+    EXPECT_FALSE(parse(withHold(AnimationFrame::kMaxHold)));
+    EXPECT_FALSE(parse(withHold(-1)));
+    EXPECT_FALSE(parse(withHold(QStringLiteral("long"))));
+}
+
+// Long holds copied until the track lasts longer than a file can say: the edit is refused, and the canvas still saves.
+TEST(AnimationFile, TooLongATrackIsRefused) {
+    Document made(QSize(32, 32), Qt::white);
+    ASSERT_TRUE(made.newFrame());
+    DocumentContent content = made.content();
+    content.state.animation.tracks[0].frames[0].hold = file_limits::kMaxTrackBeats / 2 + 1;
+    Document doc(content);
+    const int steps = doc.undoStack()->count();
+    const auto twice = doc.duplicateFrames({0});
+    ASSERT_FALSE(twice);
+    EXPECT_EQ(twice.error(), EditError::MoreThanAFileHolds);
+    EXPECT_EQ(doc.undoStack()->count(), steps);
+    EXPECT_EQ(doc.animation().tracks[0].frameCount(), 2);
+    doodlebold::testing::expectSavesSafely(doc.content());
+}
+
+namespace {
+
 std::vector<int> frameIds(const Document& doc, int track) {
     std::vector<int> out;
     for (const AnimationFrame& f : doc.animation().tracks[static_cast<std::size_t>(track)].frames)
