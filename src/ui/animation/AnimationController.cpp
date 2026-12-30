@@ -79,6 +79,15 @@ std::vector<double> gainsOf(const Animation& a, const std::vector<SoundClip>& cl
     return out;
 }
 
+// Whether playing from beat `from` comes to the clip at all, with its track's volume up.
+bool playReaches(const Animation& a, const SoundClip& clip, int from) {
+    const double first = (a.loop ? a.playFirst() : from) / a.fps;
+    const double end = (a.playLast() + 1) / a.fps;
+    // A clip of no length plays to its sound's end (SoundPlayback), which isn't known before it is decoded.
+    const bool endsAfter = clip.seconds <= 0.0 || clip.endSeconds(a.fps) > first;
+    return a.gainOf(clip) > 0.0 && clip.startSeconds(a.fps) < end && endsAfter;
+}
+
 constexpr qint64 kMaxSoundBytes = 512LL << 20;
 
 class WaitCursor {
@@ -501,6 +510,17 @@ void AnimationController::togglePlay() {
     m_sound->play(heard, gainsOf(a, heard), a.fps, m_playStartBeat, a.view.speed);
     m_panel->setPlaying(true);
     emit playingChanged(true);
+    tellOfSilentSound(heard);
+}
+
+// After the clips were given to play, which asked for each: those FFmpeg is missing for are known by now, whether Play or the waveforms
+// asked first, and FFmpeg isn't looked for again.
+void AnimationController::tellOfSilentSound(const std::vector<SoundClip>& heard) {
+    const bool silent = std::ranges::any_of(heard, [this](const SoundClip& clip) {
+        return m_withoutFfmpeg.contains(clip.data) && playReaches(m_doc->animation(), clip, m_playStartBeat);
+    });
+    if (silent && m_toldSilent.insert(m_doc).second)
+        emit soundSilent();
 }
 
 // Hiding or showing a sound track, muting a clip or a track's volume, while the animation plays, changes what is heard at
@@ -619,6 +639,11 @@ void AnimationController::retryWithFfmpeg() {
     m_withoutFfmpeg.clear();
 }
 
+void AnimationController::ffmpegSetUp() {
+    retryWithFfmpeg();
+    syncSound();
+}
+
 void AnimationController::waitForPeaks() {
     while (m_measuring > 0)
         QApplication::processEvents(QEventLoop::AllEvents, 20);
@@ -628,6 +653,7 @@ void AnimationController::waitForPeaks() {
 // in their place); and the waveforms of clips nothing else holds, which kept the clips' sound.
 void AnimationController::forget(Document* doc) {
     m_known.erase(doc);
+    m_toldSilent.erase(doc);
     if (!m_doc) {
         m_sound->stop();
         m_sound->prepare({});
