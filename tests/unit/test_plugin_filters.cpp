@@ -219,6 +219,25 @@ TEST(PluginFilters, ReachKeepsToSelection) {
     EXPECT_EQ(out.pixel(64, 50), source.pixels.pixel(64, 50)) << "outside it, as it was";
 }
 
+// Beyond the canvas a filter with a reach is given the edge carried on, but the layer's own pixels there stay as they were.
+TEST(PluginFilters, ReachLeavesOffCanvasPaint) {
+    const io::PluginLoadReport report = loadFrom("filter_filters");
+    EffectSource source = noiseSource(QSize(150, 90));  // the noise fills the edge tiles, off the canvas too
+    const QRect tiles(0, 0, source.pixels.tilesX() * Tile::kSize, source.pixels.tilesY() * Tile::kSize);
+    for (const char* name : {"Shift", "Far copy"})
+        for (const bool selected : {false, true}) {
+            source.selection.reset();
+            if (selected)
+                source.selection = selection::rectangle(source.canvas, QRectF(20, 20, 130, 70), false);
+            const TiledImage out = renderEffect(source, EffectSettings::start(filterNamed(report, QString::fromLatin1(name))));
+            int changed = 0;
+            for (int y = tiles.top(); y <= tiles.bottom(); ++y)
+                for (int x = tiles.left(); x <= tiles.right(); ++x)
+                    changed += !source.pixels.rect().contains(x, y) && out.pixel(x, y) != source.pixels.pixel(x, y);
+            EXPECT_EQ(changed, 0) << name << (selected ? ", a selection" : "");
+        }
+}
+
 // Under Preserve Opacity every pixel keeps its alpha, whatever the filter gives it.
 TEST(PluginFilters, PreserveOpacityKeepsEachPixelsAlpha) {
     const io::PluginLoadReport report = loadFrom("filter_filters");
