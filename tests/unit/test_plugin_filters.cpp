@@ -401,7 +401,7 @@ namespace {
 
 // Warble Lines' settings, in its order.
 struct Warble {
-    double amount = 50, waveLength = 60, variation = 1;
+    double amount = 50, waveLength = 60, variation = 1, sharpness = 50;
 };
 
 std::shared_ptr<const PluginFilter> warbleLines() {
@@ -413,7 +413,7 @@ std::shared_ptr<const PluginFilter> warbleLines() {
 // The layer with Warble Lines on it, through the plugin's helper, as the program does it.
 TiledImage warbled(const EffectSource& source, const Warble& values, unsigned seed = 0) {
     EffectSettings s = EffectSettings::start(warbleLines());
-    s.values[0] = values.amount, s.values[1] = values.waveLength, s.values[2] = values.variation;
+    s.values[0] = values.amount, s.values[1] = values.waveLength, s.values[2] = values.variation, s.values[3] = values.sharpness;
     s.seed = seed;
     return renderEffect(source, s);
 }
@@ -447,7 +447,7 @@ std::vector<Rgba> warbledRect(const QRect& rect, const Warble& values, const std
     for (int y = around.top(); y <= around.bottom(); ++y)
         for (int x = around.left(); x <= around.right(); ++x)
             in.push_back(picture(x, y));
-    const double settings[] = {values.amount, values.waveLength, values.variation};
+    const double settings[] = {values.amount, values.waveLength, values.variation, values.sharpness};
     doodlebold_filter_host host{};
     host.struct_size = sizeof host;
     host.canvas_width = host.canvas_height = 1 << 20;  // larger than any place asked for
@@ -507,7 +507,8 @@ TEST(WarbleLines, SettingsAreAsDesigned) {
         const char *label, *suffix;
         double minimum, maximum, start;
     };
-    const std::vector<Expected> expected{{"Amount", "%", 0, 100, 50}, {"Wave Length", " px", 10, 400, 60}, {"Variation", "", 1, 100, 1}};
+    const std::vector<Expected> expected{
+        {"Amount", "%", 0, 100, 50}, {"Wave Length", " px", 10, 400, 60}, {"Variation", "", 1, 100, 1}, {"Sharpness", "%", 0, 100, 50}};
     ASSERT_EQ(filter->settings().size(), expected.size());
     for (std::size_t i = 0; i < expected.size(); ++i) {
         const FilterSetting& s = filter->settings()[i];
@@ -523,11 +524,11 @@ TEST(WarbleLines, SettingsAreAsDesigned) {
 
 TEST(WarbleLines, AmountZeroChangesNothing) {
     const EffectSource source = noiseSource(QSize(300, 90));
-    EXPECT_TRUE(samePixels(warbled(source, {.amount = 0}), source.pixels, source.canvas));
+    EXPECT_TRUE(samePixels(warbled(source, {.amount = 0, .sharpness = 100}), source.pixels, source.canvas));
     EXPECT_FALSE(samePixels(warbled(source, {.amount = 1}), source.pixels, source.canvas)) << "the least Amount does";
 }
 
-// The same three values bend the same way each time the dialog opens, though it opens with another seed.
+// The same values bend the same way each time the dialog opens, though it opens with another seed.
 TEST(WarbleLines, VariationAlonePicksTheShape) {
     const EffectSource source = noiseSource(QSize(300, 90));
     const TiledImage first = warbled(source, {.variation = 1}, 1);
@@ -619,7 +620,7 @@ TEST(WarbleLines, ColouredEdgeGetsNoFringe) {
     source.canvas = QSize(300, 200);
     source.pixels = TiledImage(source.canvas);
     source.pixels.fill(QRect(60, 50, 150, 90), Qt::red);
-    const TiledImage out = warbled(source, {.amount = 100});
+    const TiledImage out = warbled(source, {.amount = 100, .sharpness = 100});
     int faint = 0;
     for (int y = 0; y < source.canvas.height(); ++y)
         for (int x = 0; x < source.canvas.width(); ++x) {
@@ -628,6 +629,64 @@ TEST(WarbleLines, ColouredEdgeGetsNoFringe) {
             ASSERT_TRUE(p[0] == p[3] && p[1] == 0 && p[2] == 0) << "at " << x << ", " << y;
         }
     EXPECT_GT(faint, 100) << "the edge has faint pixels to look at";
+}
+
+namespace {
+
+// Lines of ink over transparency at a slant, 3 px thick, each edge fading over a pixel as a pen's does.
+EffectSource slantedLines(const QSize& canvas) {
+    constexpr double kApart = 25, kSlant = 0.3, kHalfThickness = 1.5;
+    EffectSource source;
+    source.canvas = canvas;
+    source.pixels = TiledImage(canvas);
+    for (int y = 0; y < canvas.height(); ++y)
+        for (int x = 0; x < canvas.width(); ++x) {
+            const double off = std::abs(std::remainder(y + kSlant * x, kApart));
+            const double ink = std::clamp(kHalfThickness + 0.5 - off, 0.0, 1.0);
+            if (ink > 0)
+                source.pixels.fill(QRect(x, y, 1, 1), QColor(20, 20, 30, int(std::lround(ink * 255))));
+        }
+    return source;
+}
+
+// How soft the ink's edges are: the pixels neither nearly empty nor nearly full, for each pixel's worth of ink. Not for each full
+// pixel: thin lines have few, so softening one would count twice.
+double softness(const TiledImage& pixels, const QSize& canvas) {
+    constexpr double kNearly = 0.05;
+    int soft = 0;
+    double ink = 0;
+    for (int y = 0; y < canvas.height(); ++y)
+        for (int x = 0; x < canvas.width(); ++x) {
+            const double alpha = double(pixels.pixel(x, y)[3]) / kChannelOne;
+            ink += alpha;
+            soft += alpha > kNearly && alpha < 1 - kNearly;
+        }
+    return soft / ink;
+}
+
+}
+
+// At its start Sharpness leaves bent lines about as crisp as they were drawn; less is softer, more is harder.
+TEST(WarbleLines, SharpnessKeepsLinesCrisp) {
+    const EffectSource source = slantedLines(QSize(300, 200));
+    const double drawn = softness(source.pixels, source.canvas);
+    const auto bent = [&](double sharpness) { return softness(warbled(source, {.sharpness = sharpness}), source.canvas) / drawn; };
+    EXPECT_NEAR(bent(50), 1, 0.15);
+    EXPECT_GT(bent(0), 1.25);
+    EXPECT_LT(bent(100), 0.75);
+}
+
+// However sharp, no pixel goes past the colours round it: a grey line on a lighter grey gets no dark or light halo.
+TEST(WarbleLines, SharpEdgesGetNoHalo) {
+    EffectSource source = filled(QSize(300, 200), QColor(180, 180, 180));
+    source.pixels.fill(QRect(0, 90, 300, 4), QColor(90, 90, 90));
+    const Channel light = source.pixels.pixel(0, 0)[0], dark = source.pixels.pixel(0, 91)[0];
+    const TiledImage out = warbled(source, {.amount = 100, .sharpness = 100});
+    for (int y = 0; y < source.canvas.height(); ++y)
+        for (int x = 0; x < source.canvas.width(); ++x) {
+            const Channel grey = out.pixel(x, y)[0];
+            ASSERT_TRUE(grey >= dark && grey <= light) << grey << " at " << x << ", " << y;
+        }
 }
 
 // A painted canvas stays painted up to its edges, where the waves reach past it.

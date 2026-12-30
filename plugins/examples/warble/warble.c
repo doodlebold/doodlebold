@@ -4,12 +4,15 @@
  *
  * Each pixel takes its colour from a place a little way off, its bend. The bend is a smooth random field: a square grid laid over
  * the canvas has a random direction at each corner, and between the corners the directions blend (value noise, a textbook method).
- * A second, finer grid adds a smaller wave, so the first isn't regular. Everything follows from a pixel's place on the canvas and
+ * A second, finer grid adds a smaller wave, so the first isn't regular. A place between pixels is mixed from those round it, which
+ * softens lines, and Sharpness gives them their edges back. Everything follows from a pixel's place on the canvas and
  * the settings, so the rectangles the program asks for meet without seams.
  *
  * Only + - * / on doubles and whole-number arithmetic, which give the same bits on every machine; no maths library.
  */
 #include <doodlebold/format_plugin.h>
+
+#include <string.h>
 
 #define CHANNEL_MAX 65535.0
 #define PERCENT 100.0
@@ -29,6 +32,11 @@
 #define VARIATION_MIN 1.0
 #define VARIATION_MAX 100.0
 #define VARIATION_START 1.0
+
+/* Sharpness's range and start, in percent. At the start a bent drawing is as crisp as it was drawn (SHARPEN_MOST). */
+#define SHARPNESS_MIN 0.0
+#define SHARPNESS_MAX 100.0
+#define SHARPNESS_START 50.0
 
 /* Grid cells in one wave: a wave goes one way and back, a cell for each. */
 #define CELLS_PER_WAVE 2.0
@@ -55,8 +63,24 @@
  */
 #define BEND_SHARE (2.0 / 15.0)
 
-/* A place between pixels mixes the pixel before it and the one after, one pixel farther on. */
-#define SAMPLING_REACH 1
+/* A place between pixels is mixed from a square of this many pixels a side round it: the two on each side, across and down. */
+#define SAMPLED_SIDE 4
+
+/* The farthest of them from the whole pixel at or before the place, in pixels. */
+#define SAMPLING_REACH 2
+
+/*
+ * Sharpening takes away some of a soft mix of the pixels round a place, SHARPEN_MOST times the difference at Sharpness 100 %. It
+ * grows with the square of Sharpness, so that it is 1 at 50 %. Measured on a line drawing as the share of its line pixels that are
+ * neither full nor empty, against the drawing before: 1.5 times at 0 %, the same at 50 % (0.98 to 1.00, for Amounts 50 and 100 % and
+ * Wave Lengths 20 and 60 px) and 0.45 to 0.49 at 100 %, where edges begin to look stepped; at twice as much they are hard pixels.
+ * That is over a whole drawing: at 50 % one straight line comes out at 0.8 to 1.4, by its slant and thickness.
+ */
+#define SHARPEN_MOST 4.0
+
+/* The bend from which a pixel is sharpened in full, in pixels: half a pixel is as far between pixels as a place can be. Nearer to 0
+ * less was softened, and nothing at 0, where the pixel stays as it was. */
+#define SHARPEN_FULL_BEND 0.5
 
 /* How far round each pixel the filter reads, in pixels: the farthest bend of the longest wave, and the sampling. */
 #define WARBLE_REACH ((int32_t)(WAVE_LENGTH_MAX * BEND_SHARE) + SAMPLING_REACH)
@@ -87,6 +111,12 @@ typedef struct wave {
     double bend;   /* its farthest bend, in pixels */
     uint32_t seed;
 } wave;
+
+/* How much of each of the SAMPLED_SIDE pixels in a row or column goes into the mix. */
+typedef struct weights {
+    double crisp[SAMPLED_SIDE]; /* through the pixels themselves (a Catmull-Rom spline) */
+    double soft[SAMPLED_SIDE];  /* smoothed over them (a cubic B-spline) */
+} weights;
 
 static uint32_t scrambled(uint32_t n) {
     n ^= n >> SCRAMBLE_SHIFT_1;
@@ -161,30 +191,95 @@ static void add_wave(const wave* w, int32_t x, int32_t y, int32_t width, offset*
     }
 }
 
-/* The picture's colour `bend` away from the pixel `at`, into `out`: the four pixels round the place, by how near each is and by its
- * alpha, so a transparent pixel's colour never shows. The bend is split into whole pixels and a rest by itself, not added to the
- * pixel's place in the rectangle first: that would round differently from one rectangle to another. */
-static void sample(const uint16_t* at, size_t stride, offset bend, uint16_t* out) {
+/* The weights for a place t of the way from the second of the four pixels to the third: the two splines' textbook polynomials. */
+static weights weights_at(double t) {
+    const double t2 = t * t, t3 = t2 * t, u = 1.0 - t;
+    weights w;
+    w.crisp[0] = (-t3 + 2.0 * t2 - t) / 2.0;
+    w.crisp[1] = (3.0 * t3 - 5.0 * t2 + 2.0) / 2.0;
+    w.crisp[2] = (-3.0 * t3 + 4.0 * t2 + t) / 2.0;
+    w.crisp[3] = (t3 - t2) / 2.0;
+    w.soft[0] = u * u * u / 6.0;
+    w.soft[1] = (3.0 * t3 - 6.0 * t2 + 4.0) / 6.0;
+    w.soft[2] = (-3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0) / 6.0;
+    w.soft[3] = t3 / 6.0;
+    return w;
+}
+
+/* How strongly a pixel bent this far is sharpened: `most` from SHARPEN_FULL_BEND on. */
+static double sharpening(offset bend, double most) {
+    const double share = (bend.across * bend.across + bend.down * bend.down) / (SHARPEN_FULL_BEND * SHARPEN_FULL_BEND);
+    return share < 1.0 ? most * share : most;
+}
+
+/* Whether the SAMPLED_SIDE rows of pixels from `first` on all hold one colour. */
+static int all_alike(const uint16_t* first, size_t stride) {
+    uint64_t colour, differences = 0;
+    int row, column;
+    memcpy(&colour, first, sizeof colour);
+    for (row = 0; row < SAMPLED_SIDE; ++row) {
+        uint64_t pixels[SAMPLED_SIDE];
+        memcpy(pixels, (const char*)first + (size_t)row * stride, sizeof pixels);
+        for (column = 0; column < SAMPLED_SIDE; ++column)
+            differences |= pixels[column] ^ colour;
+    }
+    return differences == 0;
+}
+
+static double within(double v, double least, double most) {
+    return v < least ? least : v > most ? most : v;
+}
+
+/* The picture's colour `bend` away from the pixel `at`, into `out`. The bend is split into whole pixels and a rest by itself, not added
+ * to the pixel's place in the rectangle first: that would round differently from one rectangle to another. */
+static void sample(const uint16_t* at, size_t stride, offset bend, double most_sharpening, uint16_t* out) {
     const int32_t left = whole_below(bend.across), top = whole_below(bend.down);
-    const double s = bend.across - left, t = bend.down - top;
-    const uint16_t* above = (const uint16_t*)((const char*)at + (ptrdiff_t)top * (ptrdiff_t)stride) + (ptrdiff_t)left * 4;
-    const uint16_t* below = (const uint16_t*)((const char*)above + stride);
-    /* Each pixel's share of the alpha there. */
-    const double a = (1.0 - s) * (1.0 - t) * above[3], b = s * (1.0 - t) * above[7];
-    const double c = (1.0 - s) * t * below[3], d = s * t * below[7];
-    const double alpha = a + b + c + d;
-    int k;
-    out[3] = (uint16_t)(alpha + 0.5);
+    const uint16_t* first = (const uint16_t*)((const char*)at + (ptrdiff_t)(top - 1) * (ptrdiff_t)stride) + (ptrdiff_t)(left - 1) * 4;
+    const double sharpen = sharpening(bend, most_sharpening);
+    weights across, down;
+    double mix[4] = {0.0}, least[4], most[4];
+    int row, column, k;
+    /* Most of a line drawing is blank, and there is nothing to mix: skipping it takes over half the time off one. */
+    if (all_alike(first, stride)) {
+        memcpy(out, first, 4 * sizeof *out);
+        return;
+    }
+    across = weights_at(bend.across - left);
+    down = weights_at(bend.down - top);
+    for (k = 0; k < 4; ++k) {
+        least[k] = CHANNEL_MAX * CHANNEL_MAX;
+        most[k] = 0.0;
+    }
+    for (row = 0; row < SAMPLED_SIDE; ++row) {
+        const uint16_t* in = (const uint16_t*)((const char*)first + (size_t)row * stride);
+        for (column = 0; column < SAMPLED_SIDE; ++column, in += 4) {
+            const double crisp = across.crisp[column] * down.crisp[row], soft = across.soft[column] * down.soft[row];
+            const double weight = crisp + (crisp - soft) * sharpen, alpha = in[3];
+            /* Red, green and blue times their alpha, so a transparent pixel's colour never shows, and alpha. */
+            const double pixel[4] = {in[0] * alpha, in[1] * alpha, in[2] * alpha, alpha};
+            for (k = 0; k < 4; ++k) {
+                mix[k] += weight * pixel[k];
+                least[k] = pixel[k] < least[k] ? pixel[k] : least[k];
+                most[k] = pixel[k] > most[k] ? pixel[k] : most[k];
+            }
+        }
+    }
+    /* Kept between the least and the most of the pixels it is mixed from, so no edge gets a halo. */
+    for (k = 0; k < 4; ++k)
+        mix[k] = within(mix[k], least[k], most[k]);
+    out[3] = (uint16_t)(mix[3] + 0.5);
     for (k = 0; k < 3; ++k)
-        out[k] = out[3] == 0 ? 0 : (uint16_t)((a * above[k] + b * above[k + 4] + c * below[k] + d * below[k + 4]) / alpha + 0.5);
+        out[k] = out[3] == 0 ? 0 : (uint16_t)(within(mix[k] / mix[3], 0.0, CHANNEL_MAX) + 0.5);
 }
 
 static int warble_apply(const doodlebold_filter_host* host) {
     const double wave_length = host->settings[1];
     const double farthest = host->settings[0] / PERCENT * BEND_SHARE * wave_length;
-    /* Variation alone picks the random shape, not host->seed, which is new each time the dialog opens: the same three values bend
+    /* Variation alone picks the random shape, not host->seed, which is new each time the dialog opens: the same values bend
      * the same way every time, so a frame can be matched later. */
     const uint32_t variation = scrambled((uint32_t)host->settings[2]);
+    const double sharpness = host->settings[3] / PERCENT;
+    const double most_sharpening = SHARPEN_MOST * sharpness * sharpness;
     wave large, small;
     int32_t x, y;
     large.cell = wave_length / CELLS_PER_WAVE;
@@ -204,7 +299,7 @@ static int warble_apply(const doodlebold_filter_host* host) {
         add_wave(&large, host->x, host->y + y, host->width, bends);
         add_wave(&small, host->x, host->y + y, host->width, bends);
         for (x = 0; x < host->width; ++x, in += 4, out += 4)
-            sample(in, host->stride, bends[x], out);
+            sample(in, host->stride, bends[x], most_sharpening, out);
     }
     return DOODLEBOLD_OK;
 }
@@ -214,6 +309,7 @@ static const doodlebold_setting settings[] = {
     {sizeof(doodlebold_setting), DOODLEBOLD_SETTING_SLIDER, "Wave Length", WAVE_LENGTH_MIN, WAVE_LENGTH_MAX, WAVE_LENGTH_START, 0, " px",
      NULL},
     {sizeof(doodlebold_setting), DOODLEBOLD_SETTING_SLIDER, "Variation", VARIATION_MIN, VARIATION_MAX, VARIATION_START, 0, NULL, NULL},
+    {sizeof(doodlebold_setting), DOODLEBOLD_SETTING_SLIDER, "Sharpness", SHARPNESS_MIN, SHARPNESS_MAX, SHARPNESS_START, 0, "%", NULL},
 };
 
 static const doodlebold_filter filters[] = {
