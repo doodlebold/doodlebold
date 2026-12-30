@@ -117,7 +117,8 @@ const std::vector<Command>& commands() {
         {"Hide or show a track", 3, [](Play& p) { (void)p.doc.setTrackHidden(p.track, p.on); }},
         {"Go to a cell", 5, [](Play& p) { (void)p.doc.goToCell(p.track, p.frame); }},
         {"Go to a beat", 6, [](Play& p) { (void)p.doc.goToBeat(p.beat); }},
-        {"Hold", 1, [](Play& p) { (void)p.doc.setFrameHold(p.frame, p.hold); }},
+        // Half of them as long as may be, so a frame held always comes to be longer.
+        {"Hold", 1, [](Play& p) { (void)p.doc.setFrameHold(p.frame, p.on ? AnimationFrame::kMaxHold : p.hold); }},
         {"Hold Always", 1, [](Play& p) { (void)p.doc.setHoldAlways(p.frame, p.on); }},
         {"Duplicate Frames", 1, [](Play& p) { (void)p.doc.duplicateFrames({p.frame, p.toFrame}); }},
         {"Delete Frames", 1, [](Play& p) { (void)p.doc.deleteFrames({p.frame}); }},
@@ -267,6 +268,14 @@ const Command& anyCommand(Play& p) {
     return anyOf(p, commands());
 }
 
+// How long every frame shows, the tracks' and the composites'.
+std::vector<int> holdsOf(const DocumentContent& content) {
+    std::vector<int> out;
+    for (const animation_ops::FramePlace& place : animation_ops::everyFrame(content.state.animation))
+        out.push_back(place.frame().hold);
+    return out;
+}
+
 void expectOpensAgain(const DocumentContent& content) {
     QBuffer file;
     file.open(QIODevice::ReadWrite);
@@ -274,6 +283,7 @@ void expectOpensAgain(const DocumentContent& content) {
     file.seek(0);
     const auto opened = DoodleFormat().read(file);
     ASSERT_TRUE(opened) << qPrintable(opened.error().describe());
+    EXPECT_EQ(holdsOf(opened.value().content), holdsOf(content));
     expectSavesSafely(opened.value().content);
 }
 

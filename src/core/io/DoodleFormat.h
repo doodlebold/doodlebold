@@ -32,7 +32,9 @@ public:
     // lane) are still read, and so is 23, which a build between releases wrote: a track listed its "shared" layers, and a
     // hidden track held them ("sharedLayers", their pixel chunks after its frames'). Shared layers, a version 22 file's
     // canvas-wide ones or a version 23 file's, become the own layers of the frame at the playhead.
-    // A frame on Hold Always carries "holdAlways", which older readers leave out, reading it as its plain "hold".
+    // A frame on Hold Always carries "holdAlways", which older readers leave out, reading it as its plain "hold". A plain hold past
+    // AnimationFrame::kMaxHold, which such a frame leaves when it stops being one, carries "fullHold" beside a "hold" cut to that, and
+    // older readers leave it out too (since 2026-12-30; until then the file held the cut hold alone, and the timing was lost).
     static constexpr std::uint32_t kAnimationVersion = 22;
     // An animation some of whose tiles are 8-bit ones (a picture from a video) is written as this version, as 22 but with those
     // tiles in a smaller codec (DoodleFormat.cpp's Codec::EightBitPlanes): about 40 % smaller for video. 0.1.4 can't open it.

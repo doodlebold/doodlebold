@@ -750,12 +750,24 @@ bool hasComposites(const Animation& a) {
     return !a.composites.empty();
 }
 
+// A plain hold longer than one set by hand (AnimationFrame::maxHold), left by a frame that was on Hold Always: its beats, whole, beside
+// the "hold" or "beats" cut to what every reader takes. Builds from before it leave it out and show the frame for the cut hold, as the
+// builds that wrote no such key cut it for good.
+constexpr char kFullHold[] = "fullHold";
+
+// A frame's hold under `key`. Hold Always works its own out again as the file opens, so only its cut one is written.
+void writeHold(QJsonObject& fo, const char* key, const AnimationFrame& f) {
+    fo[QLatin1String(key)] = std::min(f.hold, f.maxHold());
+    if (f.hold > f.maxHold() && !f.holdAlways)
+        fo[QLatin1String(kFullHold)] = f.hold;
+}
+
 // A block (kCompositesVersion). Its beats have a key of their own, not cut to a frame's hold: they go past it.
 QJsonObject blockToJson(const AnimationFrame& f) {
     QJsonObject fo;
     fo[QLatin1String("id")] = f.id;
     fo[QLatin1String("composite")] = f.composite;
-    fo[QLatin1String("beats")] = std::min(f.hold, AnimationFrame::kMaxBlockBeats);  // past it only held always: worked out on opening
+    writeHold(fo, "beats", f);
     if (f.holdAlways)
         fo[QLatin1String("holdAlways")] = true;
     return fo;
@@ -766,8 +778,7 @@ QJsonObject frameToJson(const AnimationFrame& f) {
         return blockToJson(f);
     QJsonObject fo;
     fo[QLatin1String("id")] = f.id;
-    // A Hold Always frame's hold is worked out again as the file opens; the written one stays in the range every reader takes.
-    fo[QLatin1String("hold")] = std::min(f.hold, AnimationFrame::kMaxHold);
+    writeHold(fo, "hold", f);
     if (f.holdAlways)
         fo[QLatin1String("holdAlways")] = true;  // older readers, 0.1.4's among them, leave it out: a plain hold
     fo[QLatin1String("currentLayer")] = static_cast<qint64>(f.current.value());
@@ -1263,11 +1274,19 @@ struct OlderParts {
     std::vector<std::pair<int, int>> pictures;  // frame id, the video's picture it showed
 };
 
+// What writeHold wrote for `f`, whose `composite` is read.
+int parseHold(const QJsonObject& fo, ManifestReader& m, const char* key, const AnimationFrame& f) {
+    const auto cut = static_cast<int>(m.integer(fo, key, 1, f.maxHold()));
+    if (!fo.contains(QLatin1String(kFullHold)))
+        return cut;
+    return static_cast<int>(m.integer(fo, kFullHold, f.maxHold() + 1, file_limits::kMaxTrackBeats));
+}
+
 // A block, which plays one of `composites` (their ids). Null where no block may be: in a file from before composites, and
 // Nested composites: inside one, so no composite can come to play itself. A version that allows it must look for such loops here.
 void parseBlock(const QJsonObject& fo, ManifestReader& m, const QSet<int>* composites, AnimationFrame& f) {
     f.composite = static_cast<int>(m.integer(fo, "composite", 1, 0x7FFFFFFF));
-    f.hold = static_cast<int>(m.integer(fo, "beats", 1, AnimationFrame::kMaxBlockBeats));
+    f.hold = parseHold(fo, m, "beats", f);
     if (!composites || !composites->contains(f.composite) || fo.contains(QLatin1String("layers")))
         m.fail(QStringLiteral("(composite block)"));
 }
@@ -1285,7 +1304,7 @@ bool parseFrame(const QJsonObject& fo, TreeBuilder& builder, ManifestReader& m, 
         return m.ok;
     }
     f.id = static_cast<int>(m.integer(fo, "id", 1, kMaxFrames * 100));
-    f.hold = static_cast<int>(m.integer(fo, "hold", 1, AnimationFrame::kMaxHold));
+    f.hold = parseHold(fo, m, "hold", f);
     f.current = LayerId(static_cast<std::uint32_t>(m.integer(fo, "currentLayer", 0, 0xFFFFFFFFLL)));
     if (older && fo.contains(QLatin1String("picture")))  // a frame of an older file's video track
         older->pictures.emplace_back(f.id, static_cast<int>(m.integer(fo, "picture", -1, 0x7FFFFFFF)));
@@ -1307,10 +1326,16 @@ bool parseFrames(const QJsonValue& value, TreeBuilder& builder, ManifestReader& 
         m.fail(QStringLiteral("(animation frames)"));
         return false;
     }
+    std::int64_t beats = 0;
     for (const auto& fv : value.toArray()) {
         AnimationFrame f;
         if (!parseFrame(fv.toObject(), builder, m, frameIds, f, older, composites))
             return false;
+        beats += f.hold;
+        if (beats > file_limits::kMaxTrackBeats) {  // before anything counts them in an int
+            m.fail(QStringLiteral("(animation frames)"));
+            return false;
+        }
         t.frames.push_back(std::move(f));
     }
     return true;
