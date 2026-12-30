@@ -1874,3 +1874,129 @@ TEST_F(FrameStoreTest, SaveOverThenAsKeepsFrames) {
             EXPECT_TRUE(sameTiles(framePixels(back.value().content, f), framePixels(original.content(), f))) << qPrintable(file) << f;
     }
 }
+
+// ---- Saving where saved files aren't held open (Windows; anywhere, with SaveFaults::closesFiles) ----
+
+namespace {
+
+// Saved files are opened for each read, as on Windows, and `replacing` asked before one is replaced; till the test ends.
+struct FilesClosed {
+    explicit FilesClosed(std::function<bool(const QString&)> replacing = nullptr) {
+        DoodleFormat::SaveFaults faults;
+        faults.closesFiles = true;
+        faults.replacing = std::move(replacing);
+        DoodleFormat::setSaveFaultsForTests(std::move(faults));
+    }
+    ~FilesClosed() { DoodleFormat::setSaveFaultsForTests({}); }
+    FilesClosed(const FilesClosed&) = delete;
+    FilesClosed& operator=(const FilesClosed&) = delete;
+};
+
+// Whether this process has the file open: on Linux alone, as elsewhere the system can't be asked (Windows refuses the replacing then).
+bool openHere(const QString& path) {
+#ifdef Q_OS_LINUX
+    const QDir open(QStringLiteral("/proc/self/fd"));
+    return std::ranges::any_of(open.entryList(QDir::Files | QDir::System),
+                               [&](const QString& number) { return QFile::symLinkTarget(open.filePath(number)) == path; });
+#else
+    Q_UNUSED(path);
+    return false;
+#endif
+}
+
+void expectSameFrames(const DocumentContent& content, const std::vector<TiledImage>& pictures) {
+    for (std::size_t f = 1; f < pictures.size(); ++f) {
+        EXPECT_TRUE(sameTiles(framePixels(content, int(f)), pictures[f])) << f;
+        EXPECT_FALSE(content.state.animation.tracks.front().frames[f].layers->damaged()) << f;
+    }
+}
+
+// The pictures of the frames away from the playhead, which is on the first.
+std::vector<TiledImage> awayPictures(const DocumentContent& content) {
+    std::vector<TiledImage> out(1);
+    for (int f = 1; f < content.state.animation.tracks.front().frameCount(); ++f)
+        out.push_back(framePixels(content, f));
+    return out;
+}
+
+}
+
+// Saved over and over while its frames are read from the file without a pause, as the read-ahead and an export do, and a recovery copy
+// that points into it is written: nobody has the file open as it is replaced, every save works, and no frame is told unreadable for
+// having been read as its file changed.
+TEST_F(FrameStoreTest, NoReaderAtTheReplace) {
+    constexpr int kSaves = 30;
+    std::atomic<int> foundOpen{0};
+    const FilesClosed closed([&foundOpen](const QString& target) {
+        foundOpen += openHere(target) ? 1 : 0;
+        return true;
+    });
+    Document doc(kCanvas, Qt::white);
+    pictureAnimation(doc, kFrames, m_stack);
+    const DocumentContent content = doc.content();
+    const std::vector<TiledImage> pictures = awayPictures(content);
+    const QString path = m_root.filePath(QStringLiteral("busy.doodle"));
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(content, path));
+    std::atomic<int> toldUnreadable{0}, damaged{0};
+    QObject::connect(m_store.get(), &FrameStore::savedFileUnreadable, [&toldUnreadable] { ++toldUnreadable; });
+    std::atomic<bool> stop{false};
+    std::thread reader([&] {
+        while (!stop)
+            for (int f = 1; f < kFrames; ++f) {
+                const FrameHandle& h = content.state.animation.tracks.front().frames[std::size_t(f)].layers;
+                m_store->letGo(h);
+                (void)h->read();
+                damaged += h->damaged() ? 1 : 0;
+            }
+    });
+    std::thread copier([&] {
+        while (!stop)  // refused where a save replaces the file while the copy is checked: the canvas is saved then
+            (void)DoodleFormat::writeRecoveryCopy(content, m_root.filePath(QStringLiteral("copy.doodle")));
+    });
+    int saves = 0;
+    while (saves < kSaves && DoodleFormat::saveKeepingFrames(content, path))
+        ++saves;
+    stop = true;
+    reader.join();
+    copier.join();
+    EXPECT_EQ(saves, kSaves);
+    EXPECT_EQ(foundOpen, 0);
+    EXPECT_EQ(toldUnreadable, 0);
+    EXPECT_EQ(damaged, 0);
+    expectSameFrames(content, pictures);
+    const auto back = io::loadFile(path);
+    ASSERT_TRUE(back);
+    expectSameFrames(back.value().content, pictures);
+}
+
+// The file can't be replaced: its frames read on from the old one, those only an undo step holds too, a recovery copy is whole, and
+// the next save works. Each file opens as it should.
+TEST_F(FrameStoreTest, FailedReplaceKeepsFrames) {
+    const QString path = m_root.filePath(QStringLiteral("refused.doodle"));
+    bool replaces = true;
+    const FilesClosed closed([&](const QString& target) { return replaces || QFileInfo(target).fileName() != QFileInfo(path).fileName(); });
+    Document doc(kCanvas, Qt::white);
+    pictureAnimation(doc, kFrames, m_stack);
+    const std::vector<TiledImage> pictures = awayPictures(doc.content());
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), path));
+    ASSERT_TRUE(doc.deleteFrames({kFrames - 1}));
+    replaces = false;
+    ASSERT_FALSE(DoodleFormat::saveKeepingFrames(doc.content(), path));
+    auto back = io::loadFile(path);
+    ASSERT_TRUE(back);
+    expectSameFrames(back.value().content, pictures);  // the old file, with the frame deleted since
+    ASSERT_TRUE(doc.undo());
+    (void)doc.goToFrame(0);
+    for (int f = 1; f < kFrames; ++f)
+        m_store->letGo(frameHandle(doc, f));
+    expectSameFrames(doc.content(), pictures);
+    expectWholeCopy(doc, m_root.filePath(QStringLiteral("refused copy.doodle")));
+    replaces = true;
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), path));
+    for (int f = 1; f < kFrames; ++f)
+        m_store->letGo(frameHandle(doc, f));
+    expectSameFrames(doc.content(), pictures);
+    back = io::loadFile(path);
+    ASSERT_TRUE(back);
+    expectSameFrames(back.value().content, pictures);
+}

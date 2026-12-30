@@ -36,7 +36,8 @@ constexpr qint64 kSecondsPerMinute = 60;
 
 #ifdef Q_OS_WIN
 // Renames tried, and the wait between them (ms), where Windows refuses one because something else has the file open for a moment:
-// half a second in all, about what an indexer or a scanner holds a new file for, and short beside a save.
+// half a second in all, about what an indexer or a scanner holds a new file for, and short beside a save. This program's own readers
+// can take longer, and are kept out while a save replaces a file (FileSwap).
 constexpr int kRenameAttempts = 10;
 constexpr DWORD kRenameRetryMs = 50;
 

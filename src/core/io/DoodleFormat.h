@@ -123,12 +123,16 @@ public:
     // keeps the old file whole: `written` is given the temporary file's path once it is written, before it is read back (to damage
     // it, or to end the process there); `readLayer` each layer of the canvas as it is read back, with its mask (a folder's mask
     // alone), and `readSelection` the selection, before each is compared; `readBack` the rest of the canvas read back (settings,
-    // layer list, frames, sounds), before it is compared. None in the program.
+    // layer list, frames, sounds), before it is compared; `replacing` the path of the file about to be replaced, with this program's
+    // readers kept out of it (io::FileSwap), and false has the replacing fail, as where another program holds the file. With
+    // `closesFiles`, saved files aren't held open wherever this runs, as where kHoldsSavedFiles is false. None in the program.
     struct SaveFaults {
         std::function<void(const QString& temporaryPath)> written;
         std::function<void(DocumentContent& readBack)> readBack;
         std::function<void(LayerNode& read)> readLayer;
         std::function<void(SelectionMask& read)> readSelection;
+        std::function<bool(const QString& target)> replacing;
+        bool closesFiles = false;
     };
     static void setSaveFaultsForTests(SaveFaults faults);
 
