@@ -611,7 +611,7 @@ EditResult<int> pasteFrames(DocumentState& s, const CopiedFrames& copied, int af
         std::map<LayerId, LayerId> renamed;
         FrameNodes nodes;
         if (from.layers)
-            for (const LayerNode& n : *from.layers->read())
+            for (const FrameLease held = from.layers->read(); const LayerNode& n : *held)
                 nodes.push_back(deepCopy(s.layers, n, renamed));
         layer_ops::relight(nodes, s.globalLight);  // a canvas they were copied from may have another
         const auto it = renamed.find(from.current);
@@ -1288,7 +1288,7 @@ void growTrackTo(DocumentState& s, AnimationTrack& t, int beats) {
         AnimationFrame f = makeFrame(s.animation);
         FrameNodes nodes;
         if (const FrameHandle& last = t.frames.back().layers)
-            for (const LayerNode& n : *last->read())
+            for (const FrameLease held = last->read(); const LayerNode& n : *held)
                 nodes.push_back(blankCopy(s.layers, n, renamed));
         if (nodes.empty())
             nodes.push_back(s.layers.makeRaster(s.layers.nextLayerName()));
