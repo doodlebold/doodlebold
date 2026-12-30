@@ -151,7 +151,7 @@ foreach(variant CRASH HANG HANG_ON_LOAD BABBLE PRY)
   list(APPEND test_plugin_targets test_plugin_${folder})
 endforeach()
 # Filter plugins, each in a folder of its own: tests/plugins/filter_plugin.c.
-foreach(variant FILTERS HANG BAD_FILTERS LATER_SIZE)
+foreach(variant FILTERS HANG BAD_FILTERS SUFFIXES LATER_SIZE)
   string(TOLOWER ${variant} folder)
   doodlebold_add_format_plugin(test_plugin_filter_${folder} OUTPUT_DIRECTORY "${test_plugins}/filter_${folder}" SOURCES plugins/filter_plugin.c)
   target_compile_definitions(test_plugin_filter_${folder} PRIVATE ${variant})
@@ -172,7 +172,7 @@ doodlebold_add_format_plugin(test_plugin_old_layer_dump OUTPUT_DIRECTORY "${test
 target_include_directories(test_plugin_old_layer_dump BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/plugins/header-before-text)
 list(APPEND test_plugin_targets test_plugin_old_layer_dump)
 # The examples as the program's plugins folder has them, each alone in a folder, so a test of one loads only it.
-foreach(example farbfeld sepia)
+foreach(example farbfeld sepia warble)
   doodlebold_add_format_plugin(test_plugin_example_${example} OUTPUT_DIRECTORY "${test_plugins}/example_${example}"
                                SOURCES ${CMAKE_SOURCE_DIR}/plugins/examples/${example}/${example}.c)
   set_target_properties(test_plugin_example_${example} PROPERTIES OUTPUT_NAME ${example})
