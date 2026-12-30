@@ -243,8 +243,22 @@ void editEveryTimeline(Animation& a, const std::function<bool(std::vector<Animat
     }
 }
 
+namespace {
+
+// Counted in 64 bits, as what is asked is whether an int can hold it.
+bool lastsTooLong(const AnimationTrack& t) {
+    static_assert(file_limits::kMaxTrackBeats == std::int64_t{file_limits::kMaxFrames} * AnimationFrame::kMaxBlockBeats);
+    std::int64_t beats = 0;
+    for (const AnimationFrame& f : t.frames)
+        beats += f.hold;
+    return beats > file_limits::kMaxTrackBeats;
+}
+
+}
+
 std::optional<EditError> pastFileLimits(const Animation& a) {
-    if (a.nextTrackId > file_limits::kMaxNextId || a.nextCompositeId > file_limits::kMaxNextId)
+    if (a.nextTrackId > file_limits::kMaxNextId || a.nextCompositeId > file_limits::kMaxNextId ||
+        std::ranges::any_of(a.tracks, lastsTooLong) || (a.parked && std::ranges::any_of(a.parked->tracks, lastsTooLong)))
         return EditError::MoreThanAFileHolds;
     if (a.composites.empty())
         return std::nullopt;

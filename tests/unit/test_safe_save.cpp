@@ -1,4 +1,5 @@
 #include "IoTestSupport.h"
+#include "ShortName.h"
 
 #include "core/animation/FrameLayers.h"
 #include "core/animation/FrameStore.h"
@@ -85,6 +86,12 @@ DoodleFormat::SaveFaults onLayer(std::function<void(LayerNode&)> fault) {
 DoodleFormat::SaveFaults onSelection(std::function<void(SelectionMask&)> fault) {
     DoodleFormat::SaveFaults faults;
     faults.readSelection = std::move(fault);
+    return faults;
+}
+
+DoodleFormat::SaveFaults onReplacing(std::function<bool(const QString&)> fault) {
+    DoodleFormat::SaveFaults faults;
+    faults.replacing = std::move(fault);
     return faults;
 }
 
@@ -571,6 +578,11 @@ TEST(SafeSaveChild, Saves) {
         (void)DoodleFormat::saveKeepingFrames(bigContent(kBigSeedB), path);
         std::_Exit(1);
     }
+    if (mode == QLatin1String("die replacing")) {  // the same with the file about to be replaced, and its readers kept out
+        DoodleFormat::setSaveFaultsForTests(onReplacing([](const QString&) -> bool { std::_Exit(0); }));
+        (void)DoodleFormat::saveKeepingFrames(bigContent(kBigSeedB), path);
+        std::_Exit(1);
+    }
     if (mode == QLatin1String("full")) {  // the disk fills: writing past the limit fails (EFBIG) instead of ending the process
         std::signal(SIGXFSZ, SIG_IGN);
         const rlimit limit{kFullDiskBytes, kFullDiskBytes};
@@ -598,14 +610,20 @@ TEST(SafeSave, KilledMidSaveLeavesAWholeFile) {
 }
 
 TEST(SafeSave, DeathAfterWritingKeepsOld) {
-    QTemporaryDir dir;
-    const QString path = dir.filePath(QStringLiteral("big.doodle"));
-    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(bigContent(kBigSeedA), path));
-    const QByteArray before = bytesOf(path);
-    EXPECT_EQ(runChild(QStringLiteral("die"), path), 0);
-    EXPECT_EQ(bytesOf(path), before);
-    // The killed save's temporary file is left beside it (nothing could remove it), as QSaveFile's would be.
-    EXPECT_EQ(filesIn(dir.path()).size(), 2);
+    for (const char* mode : {"die", "die replacing"}) {
+        SCOPED_TRACE(mode);
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("big.doodle"));
+        ASSERT_TRUE(DoodleFormat::saveKeepingFrames(bigContent(kBigSeedA), path));
+        const QByteArray before = bytesOf(path);
+        EXPECT_EQ(runChild(QString::fromLatin1(mode), path), 0);
+        EXPECT_EQ(bytesOf(path), before);
+        // The killed save's temporary file is left beside it (nothing could remove it), as QSaveFile's would be.
+        EXPECT_EQ(filesIn(dir.path()).size(), 2);
+        const auto back = io::loadFile(path);
+        ASSERT_TRUE(back);
+        expectSameContent(bigContent(kBigSeedA), back.value().content);
+    }
 }
 
 TEST(SafeSave, FullDiskKeepsTheOldFile) {
@@ -620,6 +638,32 @@ TEST(SafeSave, FullDiskKeepsTheOldFile) {
 #endif
 
 // ---- A file that can't be replaced ----
+
+// The system refuses to replace the file, as Windows does while another program holds it: the old file stays byte for byte and opens as
+// before, nothing is left beside it, and the next save, of the same canvas, works.
+TEST(SafeSave, FailedReplaceKeepsTheOldFile) {
+    Saved saved;
+    {
+        QString asked;
+        const Faults faults(onReplacing([&asked](const QString& target) {
+            asked = QFileInfo(target).fileName();
+            return false;
+        }));
+        const auto done = DoodleFormat::saveKeepingFrames(otherContent(), saved.path);
+        ASSERT_FALSE(done);
+        EXPECT_EQ(done.error().kind, FileError::Kind::CannotWrite);
+        EXPECT_EQ(asked, QFileInfo(saved.path).fileName());
+    }
+    EXPECT_EQ(bytesOf(saved.path), saved.before);
+    EXPECT_EQ(filesIn(saved.dir.path()), QStringList{QStringLiteral("canvas.doodle")});
+    const auto kept = io::loadFile(saved.path);
+    ASSERT_TRUE(kept);
+    expectSameContent(richContent(), kept.value().content);
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(otherContent(), saved.path));
+    const auto back = io::loadFile(saved.path);
+    ASSERT_TRUE(back);
+    expectSameContent(otherContent(), back.value().content);
+}
 
 // A read-only file (on Windows, its read-only attribute set) isn't saved over: the save fails saying so, the old file stays byte for
 // byte, and nothing is made beside it.
@@ -691,6 +735,27 @@ TEST(SafeSave, HeldFileKeepsTheOldFile) {
     const auto back = io::loadFile(saved.path);
     ASSERT_TRUE(back);
     expectSameContent(otherContent(), back.value().content);
+}
+
+// Saved over by its short name, a file keeps its long one: a canvas's Save, and an export.
+TEST(SafeSave, ShortNameKeepsTheLongName) {
+    const QString name = QStringLiteral("Walk animation.doodle");
+    QTemporaryDir dir;
+    const QString path = dir.filePath(name);
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(richContent(), path));
+    const QString shortPath = doodlebold::test::shortNameOf(path);
+    if (shortPath.isEmpty())
+        GTEST_SKIP() << "this drive gives files no short names";
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(otherContent(), shortPath));
+    EXPECT_EQ(filesIn(dir.path()), QStringList{name});
+    auto back = io::loadFile(path);
+    ASSERT_TRUE(back);
+    expectSameContent(otherContent(), back.value().content);
+    ASSERT_TRUE(io::saveFile(richContent(), doodlebold::test::shortNameOf(path), DoodleFormat()));
+    EXPECT_EQ(filesIn(dir.path()), QStringList{name});
+    back = io::loadFile(path);
+    ASSERT_TRUE(back);
+    expectSameContent(richContent(), back.value().content);
 }
 
 // Held open sharing reading, writing and deleting, the file is either replaced or kept as it was (Windows 11 refuses the rename),

@@ -22,6 +22,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <numeric>
 #include <thread>
 
 // Canvases with composites in .doodle files (DoodleFormat::kCompositesVersion): what is saved comes back, a canvas with none is
@@ -252,6 +253,21 @@ const std::vector<Kind>& kinds() {
              ASSERT_TRUE(d.makeComposite(cells).ok());
              (void)d.goToCell(0, d.animation().tracks[0].frameCount() - 1);
              ASSERT_TRUE(d.setHoldAlways(d.animation().tracks[0].frameCount() - 1, true).ok());
+         }},
+        {"held past the longest block",
+         [](Document& d) {
+             drawFrames(d, 3, 7);
+             ASSERT_TRUE(d.makeComposite(cellsOf(0, {0, 1, 2})).ok());
+             ASSERT_TRUE(d.addTrack().ok());
+             constexpr int kLongHolds = AnimationFrame::kMaxBlockBeats / AnimationFrame::kMaxHold + 1;
+             ASSERT_TRUE(d.addFrames(kLongHolds).ok());
+             std::vector<int> frames(kLongHolds);
+             std::iota(frames.begin(), frames.end(), 0);
+             ASSERT_TRUE(d.setFramesHold(frames, AnimationFrame::kMaxHold).ok());
+             ASSERT_TRUE(d.goToCell(0, 0).ok());
+             ASSERT_TRUE(d.setHoldAlways(0, true).ok());
+             ASSERT_TRUE(d.setHoldAlways(0, false).ok());
+             ASSERT_GT(d.animation().tracks[0].frames[0].hold, AnimationFrame::kMaxBlockBeats);
          }},
         {"folders and masks inside",
          [](Document& d) {

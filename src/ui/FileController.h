@@ -43,7 +43,7 @@ public:
     // A picture beyond kMaxCanvasSide is scaled down to fit, if the user wants.
     void newDocumentFromPicture(QImage picture);
     void open();
-    bool openFile(const QString& path);
+    bool openFile(const QString& given);
     // Each, asked for during a stroke, starts when the pen lifts (waitForStroke).
     bool save(Document* doc);
     bool saveAs(Document* doc);
