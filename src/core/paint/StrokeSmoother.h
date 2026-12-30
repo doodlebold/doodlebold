@@ -17,9 +17,11 @@ public:
     struct Ends {
         // The pen's lift is pressure 0 where it last was, and the catch-up averages it in, so the line narrows to a point there.
         bool liftAtZero = false;
-        // Each event keeps the pen's own pressure, neither averaged nor eased in from 0, while its place is still smoothed: the Pixel
-        // Art Pen's whole-pixel widths, so a tap is as wide as the pen pressed at any Stabilizer level.
-        bool pressureAsGiven = false;
+        // px: a pen that stays nearer than this to where it landed ends at the most pressure it reached, not smoothed, so the Pixel
+        // Pen's dot is as wide as the pen pressed at any Stabilizer level. 0: a dot is smoothed as any stroke.
+        double dotReach = 0.0;
+        // A light first event counts too, so the Pixel Pen's line starts on the pixel where the pen came down.
+        bool startsLight = false;
     };
 
     explicit StrokeSmoother(int level = 0);
@@ -54,6 +56,9 @@ private:
     bool m_started = false;
     std::optional<InputSample> m_landing;
     InputSample m_last;
+    QPointF m_landedAt;
+    double m_furthest = 0.0;  // px: how far from there the pen has been
+    double m_firmest = 0.0;  // the most pressure it reached
     int m_eventsSoFar = 0;  // since the stroke started
 };
 

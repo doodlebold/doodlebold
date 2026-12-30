@@ -42,6 +42,7 @@ Painting stops at the canvas's edge, though a layer keeps what was moved past it
 | [shape-preview.md](shape-preview.md) | `src/core/paint/ShapePreview.cpp`: what a Quick Shape shows while it changes |
 | [rebuilt-stroke.md](rebuilt-stroke.md) | `src/core/stroke/RebuiltStroke.cpp` |
 | [stamp-tip.md](stamp-tip.md) | `src/core/stroke/StampTip.cpp` |
+| [pixel-line.md](pixel-line.md) | `src/core/stroke/PixelLine.cpp`, `PixelLine.h`: the Pixel Pen's line |
 | [stamp-form.md](stamp-form.md) | `src/core/stroke/StampForm.cpp` |
 | [dab-tip.md](dab-tip.md) | `src/core/stroke/DabTip.cpp` and its parts, `DabTip*.inc` |
 | [bristles.md](bristles.md) | `src/core/stroke/Bristles.h` |

@@ -13,6 +13,7 @@ add_executable(doodlebold_unit_tests
   unit/test_stroke_painter.cpp
   unit/test_brush_settings.cpp
   unit/test_clone_stamp.cpp
+  unit/test_pixel_line.cpp
   unit/test_quick_shape.cpp
   unit/test_maths.cpp
   unit/test_stroke_smoother.cpp
