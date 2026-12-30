@@ -64,8 +64,17 @@ it then takes the right or lower one alone, so 8 px at full pressure is 8 across
 far as keeps the dip between two of them within `kRimSpare`.
 
 **How it was chosen.** It takes in 20 px, the widest size compared with the reference pixel by pixel, so the spacing moves nothing there.
-Without wider spacing a 10,000 px scribble at 500 px took 13.4 s of processor time, and with it 0.2 to 0.3 s. Against tips an eighth of
-a pixel apart it moves 131 of 74,134 pixels at 50 px, 439 of 194,900 at 125 px and 32 of 317,243 at 500 px, at the most.
+With size pressure on, a 16,000 px scribble at 500 px takes 0.25 s of processor time, and 2.2 s without the wider spacing. Against tips as
+close as they can lie, it moves at the most 131 of 74,134 pixels at 50 px, 439 of 194,900 at 125 px and 363 of 317,026 at 500 px.
+
+## `kLeastStepsApart`
+
+**What it does.** Times the nearest two tips can lie: a tip is spaced out only where its spacing is at least this. A regular tip goes at
+whole pixels, so up to about 250 px wide it's laid at every one.
+
+**How it was chosen.** Under two steps the next tip is one step on whatever the spacing. At 200 px with size pressure off that is 12,211 tips
+on the same scribble, and 0.28 s against 0.17 s for the pen before 2026-12-29. That one's lay 5 % of the size apart: 10 px, with a dip of an
+eighth of a pixel between two of them.
 
 ## `kGapSpare`
 

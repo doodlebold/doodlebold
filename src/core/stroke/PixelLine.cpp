@@ -21,6 +21,9 @@ constexpr double kRimLean = 0.01;
 constexpr double kRimSpare = 0.008;
 // px: the widest radius whose tips lie as close as they can, for widths up to 20 px, the widest compared with the reference pixel by pixel.
 constexpr double kCloseRadius = 10.5;
+// Times the finest step: tips are spaced out only where they can lie this far apart. They go at whole steps, so under two of them the next
+// tip is one step on whatever the spacing.
+constexpr double kLeastStepsApart = 2.0;
 // px: tips further apart than one pixel and this leave a gap in the line. Half a pixel is the most the nearest pixel can be off by, and the
 // hundredth keeps an exact half from counting.
 constexpr double kGapSpare = 0.51;
@@ -59,7 +62,7 @@ PixelTip exactTipAt(QPointF pen, double width) {
 }
 
 bool isSpacedOut(const PixelTip& tip, double finest) {
-    return tip.radius > kCloseRadius && spacingOf(tip.radius) >= 2.0 * finest;
+    return tip.radius > kCloseRadius && spacingOf(tip.radius) >= kLeastStepsApart * finest;
 }
 
 bool PixelLine::turnTo(QPointF way, const std::optional<PixelTip>& tip) {

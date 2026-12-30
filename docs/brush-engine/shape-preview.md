@@ -21,7 +21,7 @@ with its points. When the shape rests, the brush paints it, and nothing of this 
 in between.
 
 **The Pixel Pen has no ribbon.** Every pixel of its line counts, so `showAlong` paints the path with the pen itself (`showPainted`), and
-what shows is what stays. On a 3000 px canvas a frame took 0.5 to 6 ms for shapes of 300 px, and 3 to 33 ms for ones of 2800 px, at 1 to
+what shows is what stays. On a 3000 px canvas a frame took 0.5 to 4 ms for shapes of 300 px, and 3 to 33 ms for ones of 2800 px, at 1 to
 500 px and painted in the background as the canvas does.
 
 ### What the brush laid
