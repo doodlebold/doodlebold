@@ -124,6 +124,7 @@ add_library(doodlebold_core STATIC
   core/stroke/TimingLog.cpp core/stroke/TimingLog.h
   core/stroke/Variant.cpp core/stroke/Variant.h
   core/selection/MagicWand.cpp core/selection/MagicWand.h core/selection/WandMode.h
+  core/selection/WandAreas.cpp core/selection/WandAreas.h core/selection/PixelGrid.h
   core/selection/SelectionMask.cpp core/selection/SelectionMask.h
   core/selection/SelectionOps.cpp core/selection/SelectionOps.h
   core/selection/SelectionOutline.cpp core/selection/SelectionOutline.h

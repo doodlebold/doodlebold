@@ -53,6 +53,8 @@ Painting stops at the canvas's edge, though a layer keeps what was moved past it
 | [stroke-worker.md](stroke-worker.md) | `src/core/stroke/StrokeWorker.cpp` |
 | [blend-ops.md](blend-ops.md) | `src/core/layers/BlendOps.cpp`: the layer blend modes, which the compositor uses |
 | [layer-styles.md](layer-styles.md) | `src/core/layers/LayerStyles.h`, `StylePlanes.cpp`, `StyleRender.cpp`: the Layer Styles, which the compositor draws, and their dialog in `src/ui` |
+| [magic-wand.md](magic-wand.md) | `src/core/selection/MagicWand.cpp`: the area a click of the Magic Wand or the Bucket takes |
+| [wand-areas.md](wand-areas.md) | `src/core/selection/WandAreas.cpp`, `PixelGrid.h`: the areas lines part, which that search goes by |
 
 ## Terms
 

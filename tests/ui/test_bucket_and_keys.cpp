@@ -161,6 +161,25 @@ TEST_F(BucketTest, PanelEditsTheTool) {
     EXPECT_TRUE(child<QRadioButton>(panel.bucketPanel(), "bucket_allSimilar")->isChecked()) << "the panel follows the tool";
 }
 
+// The wand's search: under a soft line to its darkest part, and changing a setting afterwards leaves the fill alone.
+TEST_F(BucketTest, FillsUnderSoftLines) {
+    BucketRig r;
+    constexpr int kFade[] = {60, 120, 180};  // the left wall's soft edge, more solid nearer the wall
+    for (int i = 0; i < 3; ++i)
+        r.doc.paintTarget(r.doc.currentLayerId()).value()->fill(QRect(44 - i, 32, 1, 56), QColor(0, 0, 0, kFade[i]));
+    ASSERT_TRUE(r.doc.addLayer());
+    r.setBucket([](BucketSettings& b) { b.mergedSource = true; });
+    r.click({80.5, 60.5});
+    for (int x = 42; x < 118; ++x)
+        EXPECT_EQ(r.pixel(x, 60), kRed) << x;
+    EXPECT_EQ(r.pixel(41, 60)[3], 0) << "not under the solid wall";
+    const int steps = r.doc.undoStack()->count();
+    r.setBucket([](BucketSettings& b) { b.mode = selection::WandMode::AllSimilar; });
+    QCoreApplication::processEvents();
+    EXPECT_EQ(r.doc.undoStack()->count(), steps);
+    EXPECT_EQ(r.pixel(10, 10)[3], 0);
+}
+
 TEST_F(BucketTest, ClickFillsInOneStep) {
     BucketRig r;
     const int steps = r.doc.undoStack()->count();
