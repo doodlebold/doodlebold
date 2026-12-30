@@ -171,7 +171,7 @@ doodlebold_add_format_plugin(test_plugin_old_layer_dump OUTPUT_DIRECTORY "${test
 target_include_directories(test_plugin_old_layer_dump BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/plugins/header-before-text)
 list(APPEND test_plugin_targets test_plugin_old_layer_dump)
 # The examples as the program's plugins folder has them, each alone in a folder, so a test of one loads only it.
-foreach(example farbfeld sepia)
+foreach(example farbfeld sepia warble)
   doodlebold_add_format_plugin(test_plugin_example_${example} OUTPUT_DIRECTORY "${test_plugins}/example_${example}"
                                SOURCES ${CMAKE_SOURCE_DIR}/plugins/examples/${example}/${example}.c)
   set_target_properties(test_plugin_example_${example} PROPERTIES OUTPUT_NAME ${example})
