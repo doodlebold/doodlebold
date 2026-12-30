@@ -131,6 +131,20 @@ TEST(PluginFilters, AFilterPastALimitIsSkippedWithANote) {
         EXPECT_TRUE(notes.contains(QString::fromUtf8(why))) << why << "\n" << qPrintable(notes);
 }
 
+// The text after a slider's value keeps the space it starts with, so a bar reads "60 px"; the rest is tidied to one line of 64 characters.
+TEST(PluginFilters, SuffixKeepsItsLeadingSpace) {
+    const io::PluginLoadReport report = loadFrom("filter_suffixes");
+    EXPECT_TRUE(report.notes.isEmpty()) << qPrintable(report.notes.join(QLatin1Char('\n')));
+    const auto filter = filterNamed(report, QStringLiteral("Suffixes"));
+    ASSERT_TRUE(filter);
+    QStringList suffixes;
+    for (const FilterSetting& s : filter->settings())
+        suffixes << s.suffix;
+    const QString cut = QStringLiteral(" 12345678901234567890123456789012345678901234567890123456789012\u2026");
+    ASSERT_EQ(cut.size(), 64);
+    EXPECT_EQ(suffixes, (QStringList{" px", "%", " px wide", "", "px", "px wide", " px wide", cut}));
+}
+
 // A plugin built before filters: its struct stops short of them, and whatever lies past its end is never read as filters.
 TEST(PluginFilters, APluginBuiltBeforeFiltersHasNone) {
     const io::PluginLoadReport report = loadFrom("described_only");
@@ -503,8 +517,7 @@ TEST(WarbleLines, SettingsAreAsDesigned) {
         EXPECT_EQ(s.maximum, expected[i].maximum) << expected[i].label;
         EXPECT_EQ(s.start, expected[i].start) << expected[i].label;
         EXPECT_EQ(s.decimals, 0) << expected[i].label;
-        // Read from the plugin itself, as the loader may tidy the spaces.
-        EXPECT_EQ(QString::fromUtf8(warbleItself().settings[i].suffix), QString::fromLatin1(expected[i].suffix)) << expected[i].label;
+        EXPECT_EQ(s.suffix, QString::fromLatin1(expected[i].suffix)) << expected[i].label;
     }
 }
 

@@ -150,7 +150,7 @@ foreach(variant CRASH HANG HANG_ON_LOAD BABBLE PRY)
   list(APPEND test_plugin_targets test_plugin_${folder})
 endforeach()
 # Filter plugins, each in a folder of its own: tests/plugins/filter_plugin.c.
-foreach(variant FILTERS HANG BAD_FILTERS LATER_SIZE)
+foreach(variant FILTERS HANG BAD_FILTERS SUFFIXES LATER_SIZE)
   string(TOLOWER ${variant} folder)
   doodlebold_add_format_plugin(test_plugin_filter_${folder} OUTPUT_DIRECTORY "${test_plugins}/filter_${folder}" SOURCES plugins/filter_plugin.c)
   target_compile_definitions(test_plugin_filter_${folder} PRIVATE ${variant})

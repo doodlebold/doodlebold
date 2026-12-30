@@ -98,10 +98,21 @@ QStringList freeExtensions(const PluginHost::Format& format, const FormatRegistr
     return out;
 }
 
-// A plugin's text for a menu entry or a label: on one line, and cut past kMostFilterTextCharacters.
-QString shortened(const QString& text) {
-    const QString line = text.simplified();
+// A line of a plugin's text, cut past kMostFilterTextCharacters.
+QString cut(const QString& line) {
     return line.size() > kMostFilterTextCharacters ? line.left(kMostFilterTextCharacters - 1) + QChar(0x2026) : line;
+}
+
+// A plugin's text for a menu entry or a label: on one line, and cut.
+QString shortened(const QString& text) {
+    return cut(text.simplified());
+}
+
+// The text after a slider's value: as shortened(), but a space the plugin starts it with stays, as it parts the value from its unit
+// ("60 px").
+QString suffixText(const QString& text) {
+    const QString line = text.simplified();
+    return !line.isEmpty() && text.startsWith(QLatin1Char(' ')) ? cut(QLatin1Char(' ') + line) : cut(line);
 }
 
 bool isWhole(double v) {
@@ -129,7 +140,7 @@ Result<FilterSetting, QString> checkSetting(const PluginHost::Setting& s) {
                                   .arg(DOODLEBOLD_MOST_SETTING_DECIMALS));
         out.kind = FilterSetting::Kind::Slider;
         out.minimum = s.minimum, out.maximum = s.maximum, out.start = s.start, out.decimals = s.decimals;
-        out.suffix = shortened(s.suffix);
+        out.suffix = suffixText(s.suffix);
         return out;
     case DOODLEBOLD_SETTING_CHECK:
         if (s.start != 0 && s.start != 1)
