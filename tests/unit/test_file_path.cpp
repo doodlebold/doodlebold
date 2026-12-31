@@ -20,11 +20,16 @@ void makeFile(const QString& path) {
     ASSERT_TRUE(f.open(QIODevice::WriteOnly));
 }
 
+// A path from the root, whole on every system: Windows gives one that only starts with "/" its drive when it asks for the folder.
+QString fromRoot(const QString& path) {
+    return QDir::root().filePath(path);
+}
+
 // Windows' long names, of what is there: a stand-in for its own call.
 QString spelledOut(const QString& path) {
     static const QMap<QString, QString> there = {
         {QStringLiteral("/art/WALKAN~1.DOO"), QStringLiteral("/art/Walk animation.doodle")},
-        {QStringLiteral("/MYPICT~1"), QStringLiteral("/My pictures")},
+        {fromRoot(QStringLiteral("MYPICT~1")), fromRoot(QStringLiteral("My pictures"))},
         {QStringLiteral("/art/plain~.doodle"), QStringLiteral("/art/plain~.doodle")},
     };
     return there.value(path);
@@ -39,8 +44,10 @@ TEST(FilePath, ShortNamesAreSpelledOut) {
 
 // A file about to be made has no names yet, but its folder may be given by its short one.
 TEST(FilePath, NewFileTakesItsLongFolder) {
-    EXPECT_EQ(io::longPathBy(QStringLiteral("/MYPICT~1/new.doodle"), spelledOut), QStringLiteral("/My pictures/new.doodle"));
-    EXPECT_EQ(io::longPathBy(QStringLiteral("/GONE~1/new.doodle"), spelledOut), QStringLiteral("/GONE~1/new.doodle"));
+    EXPECT_EQ(io::longPathBy(fromRoot(QStringLiteral("MYPICT~1/new.doodle")), spelledOut),
+              fromRoot(QStringLiteral("My pictures/new.doodle")));
+    const QString gone = fromRoot(QStringLiteral("GONE~1/new.doodle"));
+    EXPECT_EQ(io::longPathBy(gone, spelledOut), gone);
 }
 
 // Without a "~" there is no short name: the path is left as it is, the disk not asked.
