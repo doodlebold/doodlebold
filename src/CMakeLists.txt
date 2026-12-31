@@ -192,10 +192,11 @@ doodlebold_set_warnings(doodlebold_core)
 # x86-64 processor and can say this one isn't supported (platform::processorIsSupported). -mavx2 alone, never -march=x86-64-v3 or
 # -mfma: fused multiply-adds would move pixels (cmake/FloatingPoint.cmake).
 set_source_files_properties(core/stroke/DabTip.cpp core/stroke/StampTip.cpp core/stroke/StrokeMerge.cpp
-  PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/arch:AVX2,-mavx2>")
-# The layer styles' planes, and laying them, are long plain loops, which GCC and Clang turn into AVX2 ones only at -O3 (MSVC does at its usual level).
+  PROPERTIES COMPILE_OPTIONS -mavx2)
+# The layer styles' planes, and laying them, are long plain loops, which GCC turned into AVX2 ones only at -O3. Clang does at -O2 too,
+# and keeps -O3 as nobody has compared the two for speed. clang-cl's /O2 is -O3 already.
 set_source_files_properties(core/layers/StylePlanes.cpp core/layers/StyleRender.cpp
-  PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/arch:AVX2,-mavx2$<SEMICOLON>-O3>")
+  PROPERTIES COMPILE_OPTIONS "-mavx2$<$<NOT:$<BOOL:${MSVC}>>:$<SEMICOLON>-O3>")
 
 # doodlebold_ui: widgets. Platform-specific code lives only in platform/.
 add_library(doodlebold_ui STATIC
@@ -387,7 +388,7 @@ endif()
 if(WIN32)
   target_link_libraries(doodlebold_ui PRIVATE psapi)  # GetProcessMemoryInfo (platform/SystemUsage)
   target_link_libraries(doodlebold_ui PRIVATE dwmapi)  # the acrylic backdrop (platform/BackgroundBlur)
-  target_link_libraries(doodlebold_ui PRIVATE opengl32)  # CanvasView calls glTexImage2D itself; MinGW's Qt doesn't bring it in
+  target_link_libraries(doodlebold_ui PRIVATE opengl32)  # CanvasView calls glTexImage2D itself
 endif()
 doodlebold_set_warnings(doodlebold_ui)
 
@@ -418,11 +419,6 @@ if(MSVC)
   install(SCRIPT ${qt_deploy})
   # libjpeg-turbo's DLL too: Qt's deploy script copies only Qt's, and vcpkg copies it only into the build folder.
   install(FILES "$<TARGET_FILE_DIR:doodlebold>/jpeg62.dll" DESTINATION ${CMAKE_INSTALL_BINDIR})
-elseif(MINGW)
-  # MinGW has no windeployqt: cmake/MinGWDeploy.cmake copies Qt's plugins and every DLL the exe and they need from the sysroot.
-  set(DOODLEBOLD_MINGW_ROOT "" CACHE PATH "The MinGW sysroot whose bin/ and lib/qt6/plugins/ hold what the zip ships")
-  install(CODE "set(DOODLEBOLD_EXE \"$<TARGET_FILE:doodlebold>\")\nset(DOODLEBOLD_MINGW_ROOT \"${DOODLEBOLD_MINGW_ROOT}\")\nset(DOODLEBOLD_OBJDUMP \"${CMAKE_OBJDUMP}\")")
-  install(SCRIPT ${CMAKE_SOURCE_DIR}/cmake/MinGWDeploy.cmake)
 endif()
 if(UNIX AND NOT APPLE)
   install(FILES ${CMAKE_SOURCE_DIR}/resources/doodlebold.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
@@ -457,8 +453,6 @@ if(WIN32)
 endif()
 if(MSVC)
   set_property(TARGET doodlebold-plugin-host PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-elseif(WIN32)
-  target_link_options(doodlebold-plugin-host PRIVATE -static)
 else()
   target_link_libraries(doodlebold-plugin-host PRIVATE ${CMAKE_DL_LIBS})
 endif()

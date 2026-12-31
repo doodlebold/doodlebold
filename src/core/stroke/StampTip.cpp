@@ -14,7 +14,7 @@
 // Doodlebold needs AVX2 on x86-64 (src/CMakeLists.txt builds the painting files with it); the app refuses other processors at
 // start-up (platform::processorIsSupported).
 #ifndef __AVX2__
-#error "built without AVX2: the painting files need -mavx2 (GCC, Clang) or /arch:AVX2 (MSVC)"
+#error "built without AVX2: the painting files need -mavx2"
 #endif
 #include <algorithm>
 #include <array>
@@ -827,8 +827,9 @@ void StampWalk::beginHairs(const InputSample& first) {
     m_wanderState = (std::bit_cast<std::uint64_t>(first.pos.x()) * kSplitMixStep ^ std::bit_cast<std::uint64_t>(first.pos.y())) +
                     first.timestampMs * kSplitMixFirst;
     const auto either = [this] { return 2.0 * nextFrom(m_wanderState) - 1.0; };
-    // Drawn before the point is made, y first: which of two arguments of one call is worked out first is the compiler's choice, and
-    // GCC and Clang choose differently, so the hairs would wander differently.
+    // Drawn before the point is made, y first, as in the stored brush pixels: which of two arguments of one call is worked out first
+    // is the compiler's choice. GCC, which painted those, takes the last one first and Clang the first, so the hairs would wander
+    // differently.
     const auto knot = [&either] {
         const double y = either();
         const double x = either();

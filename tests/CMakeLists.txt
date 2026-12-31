@@ -7,7 +7,10 @@ include(GoogleTest)
 option(DOODLEBOLD_BUILD_BENCHES "Build the benches and hand-run probes, and their speed-budget tests" OFF)
 
 # Test code compiles at -O1 without debug info, about half the time; the code under test keeps its own flags.
-add_compile_options("$<$<AND:$<CONFIG:RelWithDebInfo>,$<CXX_COMPILER_ID:GNU,Clang>>:-O1;-g0>")
+add_compile_options("$<$<AND:$<CONFIG:RelWithDebInfo>,$<CXX_COMPILER_ID:GNU,Clang>>:-O1>")
+if(NOT MSVC)  # clang-cl, which is Clang and MSVC both, knows no -g0
+  add_compile_options("$<$<AND:$<CONFIG:RelWithDebInfo>,$<CXX_COMPILER_ID:GNU,Clang>>:-g0>")
+endif()
 
 add_executable(doodlebold_unit_tests
   unit/test_stroke_painter.cpp
@@ -397,10 +400,8 @@ add_executable(doodlebold_brush_pixels unit/brush_pixels.cpp)
 target_link_libraries(doodlebold_brush_pixels PRIVATE doodlebold_core)
 target_compile_definitions(doodlebold_brush_pixels PRIVATE DOODLEBOLD_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 doodlebold_set_warnings(doodlebold_brush_pixels)
-# checksums.txt serves every platform; one that still paints differently can name its own (unit/brush_pixels.cpp).
-set(DOODLEBOLD_BRUSH_PIXELS_CHECKSUMS "checksums.txt" CACHE STRING "The checksum file in tests/fixtures/brush-pixels to compare with")
 set(brush_pixels_check doodlebold_brush_pixels --check ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/brush-pixels
-    --checksums ${DOODLEBOLD_BRUSH_PIXELS_CHECKSUMS} --out ${CMAKE_CURRENT_BINARY_DIR}/brush-pixels-differences)
+    --out ${CMAKE_CURRENT_BINARY_DIR}/brush-pixels-differences)
 set(brush_pixels_parts grid/pencil- grid/brush- grid/watercolor- grid/marker- grid/eraser- grid/blur- grid/smudge- grid/pixelart-
     grid/clone- forms/ stabilizer/ background/ recorded/ backlog/ settings/ bristles/)
 # A case that no part takes would never be painted.

@@ -7,7 +7,7 @@ Set-Location (Join-Path $PSScriptRoot '..')
 $mesaRelease = '26.2.5'  # a release of pal1000/mesa-dist-win, pinned so the check doesn't change under us
 $env:QT_OPENGL = 'software'
 
-Expand-Archive (Get-ChildItem build-windows-msvc-release/Doodlebold-*.zip).FullName -DestinationPath smoke
+Expand-Archive (Get-ChildItem build-windows-clang-release/Doodlebold-*.zip).FullName -DestinationPath smoke
 $bin = (Get-ChildItem smoke -Recurse -Filter doodlebold.exe).DirectoryName
 # The animation's sound plays through Qt Multimedia: 0.1.53 shipped without it, and played no sound.
 if (-not (Get-ChildItem smoke -Recurse -Filter Qt6Multimedia.dll)) { throw 'The zip has no Qt6Multimedia.dll' }

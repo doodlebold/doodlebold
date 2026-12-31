@@ -2103,6 +2103,7 @@ TEST_F(TimelineUiTest, WheelScrollsTheTracks) {
 }
 
 // Stands in for the system's sound output: keeps what it is given to play, and opens no sound device.
+// Made before the player that uses it, so that it is still there when the player's end stops the output.
 struct FakeSoundOutputs {
     struct Output : SoundOutput {
         FakeSoundOutputs* outputs;
@@ -2132,8 +2133,8 @@ TEST_F(TimelineUiTest, SoundPlaybackHasQtMultimedia) {
 TEST_F(TimelineUiTest, TheSoundIsReadyBeforeTheFirstPlay) {
     if (!test::systemFfmpeg())
         GTEST_SKIP() << "no FFmpeg on this machine";
-    ControllerRig rig;
     FakeSoundOutputs outputs;
+    ControllerRig rig;
     rig.controller.soundPlayback().setOutputMaker(outputs.maker());
     ASSERT_TRUE(rig.doc.newFrame());
     ASSERT_TRUE(rig.controller.addSoundFile(QStringLiteral("/sounds/a.wav"), halfLoudWav(1.0), 1.0));
@@ -2181,6 +2182,7 @@ TEST_F(TimelineUiTest, NoFfmpegMeansSilentClips) {
     int prompts = 0; // of those, with its dialog
     TimelinePanel panel;
     panel.resize(test::px(900), test::px(360));
+    FakeSoundOutputs outputs;
     ScriptedAnimation controller{&panel,
                                  [&](bool ask) {
                                      ++asked;
@@ -2188,7 +2190,6 @@ TEST_F(TimelineUiTest, NoFfmpegMeansSilentClips) {
                                      return std::optional<FfmpegTools>();
                                  },
                                  nullptr};
-    FakeSoundOutputs outputs;
     controller.soundPlayback().setOutputMaker(outputs.maker());
     Document doc{QSize(64, 48), Qt::white};
     controller.setDocument(&doc);
@@ -2225,8 +2226,8 @@ TEST_F(TimelineUiTest, ALateSoundKeepsItsPlace) {
         }
     const auto decoded = DecodedSound::fromSamples(samples);
     bool ready = false;
-    SoundPlayback playback([&](const SoundClip&) { return ready ? decoded : nullptr; });
     FakeSoundOutputs outputs;
+    SoundPlayback playback([&](const SoundClip&) { return ready ? decoded : nullptr; });
     playback.setOutputMaker(outputs.maker());
     SoundClip clip;
     clip.id = 1;

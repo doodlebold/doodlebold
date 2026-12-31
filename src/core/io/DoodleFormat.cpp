@@ -1406,6 +1406,14 @@ bool allTracksEnded(std::vector<AnimationTrack> tracks, int beat) {
     return std::ranges::any_of(tracks, shown) && std::ranges::all_of(tracks, ended);
 }
 
+// The id `v` holds in a list of layers, or 0, which no layer has, where it is no whole number in an id's range: such a number has no
+// conversion to an id, and one past the range came round to another layer's.
+std::uint32_t listedLayerId(const QJsonValue& v) {
+    const double id = v.toDouble();
+    const bool isId = id >= 1 && id <= double(std::numeric_limits<std::uint32_t>::max()) && id == std::floor(id);
+    return isId ? static_cast<std::uint32_t>(id) : 0;
+}
+
 // A version 23 track's shared layers (none in other versions). A shown track's are in the stack: they join the layers of its
 // frame there. A hidden track's held ones go into `held`, read after its frames' pixels (DoodleFormat::read keepHeldShared).
 void parseShared(const QJsonObject& to, const Animation& a, TreeBuilder& builder, ManifestReader& m, AnimationTrack& t,
@@ -1413,10 +1421,11 @@ void parseShared(const QJsonObject& to, const Animation& a, TreeBuilder& builder
     if (to.contains(QLatin1String("sharedLayers")) && !builder.buildNodes(to.value(QLatin1String("sharedLayers")).toArray(), 0, held))
         return;
     std::vector<LayerId> ids;
-    for (const auto& id : to.value(QLatin1String("shared")).toArray()) {
-        if (!id.isDouble() || !builder.ids.contains(static_cast<std::uint32_t>(id.toDouble())))
+    for (const auto& v : to.value(QLatin1String("shared")).toArray()) {
+        const std::uint32_t id = listedLayerId(v);
+        if (!builder.ids.contains(id))
             m.fail(QStringLiteral("(shared layers)"));
-        const LayerId shared(static_cast<std::uint32_t>(id.toDouble()));
+        const LayerId shared(id);
         const auto taken = [&](const AnimationTrack& other) { return other.owns(shared); };
         if (t.owns(shared) || std::ranges::find(ids, shared) != ids.end() || std::ranges::any_of(a.tracks, taken))
             m.fail(QStringLiteral("(shared layers)"));
@@ -1527,10 +1536,11 @@ void parseTracks(const QJsonObject& o, Animation& a, TreeBuilder& builder, Manif
             m.fail(QStringLiteral("(track kind)"));
         // "keys" and "pivot", from the timeline build that had tweens, aren't read: those files open as still tracks.
         t.current = static_cast<int>(m.integer(to, "current", -1, kMaxFrames));
-        for (const auto& id : to.value(QLatin1String("layers")).toArray()) {
-            if (!id.isDouble() || !builder.ids.contains(static_cast<std::uint32_t>(id.toDouble())))
+        for (const auto& v : to.value(QLatin1String("layers")).toArray()) {
+            const std::uint32_t id = listedLayerId(v);
+            if (!builder.ids.contains(id))
                 m.fail(QStringLiteral("(track layers)"));
-            t.layers.emplace_back(static_cast<std::uint32_t>(id.toDouble()));
+            t.layers.emplace_back(id);
         }
         held.emplace_back();
         parseShared(to, a, builder, m, t, held.back());

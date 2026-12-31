@@ -5,7 +5,7 @@ description: Installs what one of the presets' platforms needs to build and test
 inputs:
   platform:
     description: >-
-      fedora (Linux GCC and Clang, in a fedora:44 container), windows (Visual Studio 2022) or appimage (Ubuntu 22.04)
+      fedora (Linux, in a fedora:44 container), windows (Clang with Visual Studio 2022's libraries) or appimage (Ubuntu 22.04)
     required: true
 runs:
   using: composite
@@ -28,6 +28,12 @@ runs:
       if: inputs.platform == 'windows'
       uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756  # v1.13.0
 
+    - name: Clang and LLD (Windows)
+      # After the Visual Studio environment, which may put Visual Studio's own Clang on the PATH.
+      if: inputs.platform == 'windows'
+      shell: pwsh
+      run: ci/install-windows-llvm.ps1
+
     - name: GoogleTest and libjpeg-turbo (Windows)
       # After the Visual Studio environment, which sets VCPKG_ROOT to Visual Studio's own vcpkg, where nothing is installed.
       if: inputs.platform == 'windows'
@@ -47,3 +53,9 @@ runs:
       if: inputs.platform == 'appimage'
       shell: bash
       run: ci/install-ubuntu-appimage-packages.sh
+
+    - name: Clang is the version just installed
+      # The runners have other versions of their own. A step of its own, as the installing step's path only counts from the next one.
+      if: inputs.platform != 'fedora'
+      shell: pwsh
+      run: ci/check-clang-version.ps1

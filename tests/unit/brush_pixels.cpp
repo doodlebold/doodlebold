@@ -2,9 +2,9 @@
 // each kept as a checksum of the layer's 16-bit pixels, and some as PNGs to look at. A change that only makes painting faster, or
 // its maths easier to read, must leave every checksum as it was.
 //
-//   doodlebold_brush_pixels --check <dir> [--checksums <file>] [--only <text>] [--out <dir>] [--cores <n>]
-//   doodlebold_brush_pixels --compare <dump dir> [--within] [--pictures <dir>] [--only <text>]   (another build or platform)
-//   doodlebold_brush_pixels --write <dir> [--checksums <file> [--only <text>]] [--cores <n>]
+//   doodlebold_brush_pixels --check <dir> [--only <text>] [--out <dir>] [--cores <n>]
+//   doodlebold_brush_pixels --compare <dump dir> [--pictures <dir>] [--only <text>]   (another build or platform)
+//   doodlebold_brush_pixels --write <dir> [--cores <n>]
 //   doodlebold_brush_pixels --list [--only <text>]
 //   doodlebold_brush_pixels --parts <text> <text> ...                 (that --only with each, in turn, takes every case exactly once)
 //   doodlebold_brush_pixels --time [--only <text>] [--cores <n>]
@@ -12,11 +12,7 @@
 //   ... --case <name>                                                 (one case by its whole name, in place of --only)
 //
 // <dir> holds checksums.txt, one "<case> <sha-256>" a line, and png/<case>.png for the cases picked to be looked at.
-// Every platform paints the same pixels (core/util/Maths.h), so checksums.txt serves them all, and any of them can write it. One that
-// still paints differently can keep its own file there (--checksums checksums-windows-msvc.txt), checked to the bit like the
-// reference's. A platform's file is written (--write --checksums, which writes no pictures) only once its renders
-// pass --compare --within against the reference's dumps of the same commit: no channel further than kPlatformMostLevels from Linux's,
-// in no more than kPlatformMostShare of a case's pixels.
+// Every platform paints the same pixels (core/util/Maths.h), so checksums.txt serves them all, and any of them can write it.
 // --check re-renders the cases whose names contain the --only text (all of them without it), saying how long each took, and
 // exits with 1 if one differs. With --out it writes each one that differs there, and beside it, where <dir> has its PNG, a
 // picture of what changed: the pixels that moved in magenta over the stored picture, faded. --write renders every case and
@@ -871,9 +867,13 @@ bool savePng(const QImage& image, const QString& path) {
     return image.convertToFormat(QImage::Format_RGB888).save(path, "PNG", 0);  // opaque, at the strongest compression
 }
 
-std::map<QString, QByteArray> readChecksums(const QString& dir, const QString& name) {
+QString checksumsPath(const QString& dir) {
+    return dir + QStringLiteral("/checksums.txt");
+}
+
+std::map<QString, QByteArray> readChecksums(const QString& dir) {
     std::map<QString, QByteArray> sums;
-    QFile file(dir + QLatin1Char('/') + name);
+    QFile file(checksumsPath(dir));
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text))  // git checks it out with CRLF on Windows
         return sums;
     for (const QByteArray& line : file.readAll().split('\n'))
@@ -1060,8 +1060,6 @@ void printComparison(const Case& c, const Comparison& r) {
 struct Options {
     QString mode;
     QString dir;
-    QString sums = QStringLiteral("checksums.txt");  // --checksums: the platform's file in <dir>
-    bool within = false;  // --compare --within: fail past the platform tolerance
     QString only;
     QString exact;  // --case: one case by its whole name, so it paints alone in its process
     QString out;
@@ -1116,34 +1114,28 @@ int time(const Options& o) {
 }
 
 int write(const Options& o) {
-    // Only the reference writes the pictures, and always every case. Another platform's file is its checksums alone, and can be written
-    // part by part (--only), each part after it passed --compare --within: the cases not painted keep what the file had for them.
-    const bool reference = o.sums == QLatin1String("checksums.txt");
-    if (reference && (!o.only.isEmpty() || !o.exact.isEmpty())) {
-        std::fprintf(stderr, "the reference's checksums are written whole: --write takes no --only or --case\n");
+    if (!o.only.isEmpty() || !o.exact.isEmpty()) {
+        std::fprintf(stderr, "the checksums are written whole: --write takes no --only or --case\n");
         return 2;
     }
-    std::map<QString, QByteArray> sums = reference ? std::map<QString, QByteArray>{} : readChecksums(o.dir, o.sums);
-    if (reference)
-        QDir(o.dir + QStringLiteral("/png")).removeRecursively();
+    QByteArray sums;
+    QDir(o.dir + QStringLiteral("/png")).removeRecursively();
     const auto start = std::chrono::steady_clock::now();
-    const std::vector<Case> chosen = chosenCases(o);
-    for (const Case& c : chosen) {
+    const std::vector<Case> cases = allCases();
+    for (const Case& c : cases) {
         const std::unique_ptr<Document> doc = render(c);
         if (!doc)
             return 2;
-        sums[c.name] = checksum(resultOf(c, *doc));
-        if (reference && c.png && !savePng(flattenedOverWhite(shownInPictures(c, resultOf(c, *doc)), doc->size()), pngPath(o.dir, c)))
+        sums += c.name.toUtf8() + ' ' + checksum(resultOf(c, *doc)) + '\n';
+        if (c.png && !savePng(flattenedOverWhite(shownInPictures(c, resultOf(c, *doc)), doc->size()), pngPath(o.dir, c)))
             return 2;
     }
-    QFile file(o.dir + QLatin1Char('/') + o.sums);
+    QFile file(checksumsPath(o.dir));
     QDir().mkpath(o.dir);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
         return 2;
-    for (const Case& c : allCases())  // in the set's own order, as the reference's file is
-        if (const auto kept = sums.find(c.name); kept != sums.end())
-            file.write(c.name.toUtf8() + ' ' + kept->second + '\n');
-    std::printf("wrote %zu cases in %.1f s\n", chosen.size(), msSince(start) / 1000.0);
+    file.write(sums);
+    std::printf("wrote %zu cases in %.1f s\n", cases.size(), msSince(start) / 1000.0);
     return 0;
 }
 
@@ -1156,10 +1148,10 @@ void writeDifference(const Options& o, const Case& c, const Document& doc) {
 }
 
 int check(const Options& o) {
-    const std::map<QString, QByteArray> stored = readChecksums(o.dir, o.sums);
+    const std::map<QString, QByteArray> stored = readChecksums(o.dir);
     const std::vector<Case> cases = chosenCases(o);
     if (stored.empty() || cases.empty()) {
-        std::fprintf(stderr, "nothing to check in %s/%s\n", qPrintable(o.dir), qPrintable(o.sums));
+        std::fprintf(stderr, "nothing to check in %s\n", qPrintable(checksumsPath(o.dir)));
         return 2;
     }
     const auto start = std::chrono::steady_clock::now();
@@ -1186,20 +1178,7 @@ int check(const Options& o) {
     return differ == 0 ? 0 : 1;
 }
 
-// How far another platform's render may be from Linux's before its own checksums are written (--compare --within). Measured on MinGW-w64,
-// whose maths library rounds expm1, log1p, pow and others differently from glibc: 97 of the 408 cases moved, at worst by 3 levels of
-// 65535, in at most 0.093 % of a case's pixels. 4 levels is a 64th of one 8-bit step, never seen on a screen or in an 8-bit file; the
-// share is that worst case's, rounded up. MSVC and macOS weren't measured when these were set.
-constexpr int kPlatformMostLevels = 4;
-constexpr double kPlatformMostShare = 0.001;
-
-bool withinPlatformTolerance(const Comparison& r) {
-    const double share = r.pixels > 0 ? static_cast<double>(r.differ16) / static_cast<double>(r.pixels) : 0.0;
-    return r.worst <= kPlatformMostLevels && share <= kPlatformMostShare;
-}
-
 int compare(const Options& o) {
-    int beyond = 0;
     for (const Case& c : chosenCases(o)) {
         const std::optional<DumpedTiles> before = readDump(dumpPath(o.dir, c));
         const std::unique_ptr<Document> doc = before ? render(c) : nullptr;
@@ -1211,17 +1190,13 @@ int compare(const Options& o) {
         const TiledImage was = layerFrom(*before, doc->size());
         const Comparison result = compareWith(*before, now);
         printComparison(c, result);
-        if (o.within && !withinPlatformTolerance(result)) {
-            std::printf("%s: past the platform tolerance\n", qPrintable(c.name));
-            ++beyond;
-        }
         if (!o.pictures.isEmpty()) {
             QDir().mkpath(o.pictures);
             if (!writeSideBySide(o.pictures, c, shownInPictures(c, was), shownInPictures(c, now), doc->size(), result))
                 return 2;
         }
     }
-    return beyond == 0 ? 0 : 1;
+    return 0;
 }
 
 std::optional<Options> optionsFrom(const QStringList& args) {
@@ -1247,10 +1222,6 @@ std::optional<Options> optionsFrom(const QStringList& args) {
             o.exact = args[++i];
         else if (a == QLatin1String("--out") && hasValue)
             o.out = args[++i];
-        else if (a == QLatin1String("--checksums") && hasValue)
-            o.sums = args[++i];
-        else if (a == QLatin1String("--within"))
-            o.within = true;
         else if (a == QLatin1String("--cores") && hasValue)
             o.cores = args[++i].toInt();
         else
@@ -1267,9 +1238,9 @@ int main(int argc, char** argv) {
     if (!o) {
         std::fprintf(
             stderr,
-            "usage: %s --check <dir> [--checksums <file>] [--only <text>] [--out <dir>] [--cores <n>] | --write <dir> [--cores <n>] | "
+            "usage: %s --check <dir> [--only <text>] [--out <dir>] [--cores <n>] | --write <dir> [--cores <n>] | "
             "--list [--only <text>] | --parts <text>... | --time [--only <text>] [--cores <n>] | "
-            "--check <dir> --dump <dir2> | --compare <dir2> [--within] [--pictures <dir3>] [--only <text>] [--cores <n>]\n",
+            "--check <dir> --dump <dir2> | --compare <dir2> [--pictures <dir3>] [--only <text>] [--cores <n>]\n",
             argv[0]);
         return 2;
     }

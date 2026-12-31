@@ -147,7 +147,7 @@ Checks: >
 # readability-named-parameter                  an override's unused parameter goes unnamed, as in Qt's own code.
 # readability-redundant-access-specifiers      Qt's `public slots:` and `signals:` sections repeat an access specifier.
 # readability-redundant-member-init           `member{}` in an aggregate stands for the member a partial initializer leaves out,
-#                                              which GCC's -Wmissing-field-initializers otherwise warns about.
+#                                              which -Wmissing-field-initializers otherwise warns about.
 # readability-simplify-boolean-expr            De Morgan's rewrites turn !(a >= b) into a < b, which differ for NaN, and the brush
 #                                              code's comparisons are pinned by the brush pixels.
 # readability-use-std-min-max                  std::max(a, b) and a > b ? a : b differ for NaN and for -0 against +0.
