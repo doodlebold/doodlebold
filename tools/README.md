@@ -27,7 +27,7 @@ Without it CMake drops the preset's settings as it changes the compiler, so a sa
 | Look for undefined behaviour alone (overflows, bad shifts, casts and the like), in 5 GB of memory; the first one found stops its test | `cmake --workflow --preset linux-undefined-sanitizer` | 3 minutes after a build, 13 with it |
 | Look for data races (by hand only; builds only the unit tests, and runs the `threads` label) | `cmake --workflow --preset linux-thread-sanitizer` | |
 | Build an RPM and install it | `cmake --workflow --preset fedora-rpm`, then `sudo dnf install build-linux-release/*.rpm` | |
-| Build the Windows zip on Windows | `cmake --workflow --preset windows-zip` (a Developer prompt, `VCPKG_ROOT` set, LLVM's `bin` on the `PATH`) | |
+| Build the Windows zip on Windows | `cmake --workflow --preset windows-zip` (the x64 Native Tools prompt, `VCPKG_ROOT` set, LLVM's `bin` on the `PATH`) | |
 | Build and test on Windows | `cmake --workflow --preset windows-clang`, then `ctest --preset windows-clang-brush-pixels` for every brush-pixel case (the same prompt) | |
 | Look for memory errors on Windows (the plugin helper and the plugins are left out, as on Linux) | `cmake --workflow --preset windows-address-sanitizer` (the same prompt) | 35 minutes after a build |
 | See whether a change made painting faster | `tools/compare_brush_speed.py` | 1 minute, plus building |
@@ -35,6 +35,8 @@ Without it CMake drops the preset's settings as it changes the compiler, so a sa
 | Check the formatting and clang-tidy of the lines a branch changed | `tools/lint_changed.py`, after an everyday build | Seconds |
 | Check formatting, clang-tidy and every warning, in every file and the benches | `cmake --workflow --preset lint` | 4 minutes after a build |
 | Lay out the sources as `.clang-format` says | `cmake --build build --target format` | Seconds |
+
+On Windows, README.md says what to install and which prompt to use. The tests also need Qt's `bin` folder on the `PATH`.
 
 The everyday build goes in `build/`, every other preset in `build-<preset>/`. `cmake --list-presets all` lists them.
 Installing the same version again takes `sudo dnf reinstall`, or a higher release: `cmake --preset linux-release
