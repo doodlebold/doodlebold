@@ -57,6 +57,22 @@ if(DOODLEBOLD_SANITIZE)
   if(MSVC)
     add_compile_options(/fsanitize=${DOODLEBOLD_SANITIZE})
     add_link_options(/INCREMENTAL:NO)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+      # CMake calls lld-link itself, so clang-cl never gets to add its sanitizer's libraries. The first must come before every other
+      # library on the link: Windows starts DLLs in that order, and Qt's before the sanitizer's ends the program with a false "bad-free".
+      # Given to the whole folder it does; as a link option it would come last where a long command line goes in a response file.
+      execute_process(COMMAND "${CMAKE_CXX_COMPILER}" /clang:-print-file-name=clang_rt.asan_dynamic-x86_64.lib
+                      OUTPUT_VARIABLE doodlebold_asan_library OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+      cmake_path(GET doodlebold_asan_library PARENT_PATH doodlebold_asan_folder)
+      set(doodlebold_asan_dll clang_rt.asan_dynamic-x86_64.dll)
+      set(doodlebold_sanitized "$<NOT:$<BOOL:$<TARGET_PROPERTY:DOODLEBOLD_UNSANITIZED>>>")
+      link_libraries("$<${doodlebold_sanitized}:${doodlebold_asan_library}>")
+      add_link_options("$<${doodlebold_sanitized}:/wholearchive:${doodlebold_asan_folder}/clang_rt.asan_dynamic_runtime_thunk-x86_64.lib>")
+      # Beside the programs, where Windows looks first: a Developer prompt's PATH holds Microsoft's DLL of the same name.
+      foreach(folder src tests)
+        configure_file("${doodlebold_asan_folder}/${doodlebold_asan_dll}" "${CMAKE_BINARY_DIR}/${folder}/${doodlebold_asan_dll}" COPYONLY)
+      endforeach()
+    endif()
   else()
     add_compile_options(-fsanitize=${DOODLEBOLD_SANITIZE} -fno-omit-frame-pointer)
     add_link_options(-fsanitize=${DOODLEBOLD_SANITIZE})
@@ -68,8 +84,13 @@ include(cmake/Hardening.cmake)
 # calls, and AddressSanitizer, which reserves terabytes of address space, can't run within that. A plugin built with a sanitizer
 # can't be loaded by a helper built without it.
 function(doodlebold_leave_unsanitized target)
-  if(DOODLEBOLD_SANITIZE AND NOT MSVC)
-    target_compile_options(${target} PRIVATE -fno-sanitize=all)
+  if(NOT DOODLEBOLD_SANITIZE OR CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+    return()
+  endif()
+  target_compile_options(${target} PRIVATE -fno-sanitize=all)
+  if(MSVC)
+    set_property(TARGET ${target} PROPERTY DOODLEBOLD_UNSANITIZED ON)  # keeps the sanitizer's libraries off its link
+  else()
     target_link_options(${target} PRIVATE -fno-sanitize=all)
   endif()
 endfunction()

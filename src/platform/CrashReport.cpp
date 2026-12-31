@@ -242,6 +242,11 @@ LONG WINAPI onUnhandledException(EXCEPTION_POINTERS* info) {
 
 // The heap's check ends the program without reaching the unhandled-exception filter, so it's caught as it's raised. Nothing
 // handles heap corruption, so this never reports a crash that wasn't one.
+// AddressSanitizer's own handler maps the memory it keeps its records in as that is first touched, and comes after this one, which
+// must then touch none of it.
+#ifdef __clang__
+__attribute__((no_sanitize("address")))
+#endif
 LONG WINAPI onHeapCorruption(EXCEPTION_POINTERS* info) {
     if (info->ExceptionRecord->ExceptionCode == kHeapCorruption)
         writeReport(nameOf(kHeapCorruption), info->ExceptionRecord, *info->ContextRecord);
