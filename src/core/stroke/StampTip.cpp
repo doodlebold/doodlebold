@@ -14,7 +14,7 @@
 // Doodlebold needs AVX2 on x86-64 (src/CMakeLists.txt builds the painting files with it); the app refuses other processors at
 // start-up (platform::processorIsSupported).
 #ifndef __AVX2__
-#error "built without AVX2: the painting files need -mavx2 (GCC, Clang) or /arch:AVX2 (MSVC)"
+#error "built without AVX2: the painting files need -mavx2"
 #endif
 #include <algorithm>
 #include <array>

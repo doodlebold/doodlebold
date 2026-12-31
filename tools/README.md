@@ -50,7 +50,7 @@ Only release.yml starts the program itself, on a Windows runner.
   that fit Qt and the painting code. Each check left out says why in the file. `tests/`, `plugins/`, `tests/plugins/` and the
   painting folders (`src/core/stroke`, `paint`, `raster`) add a `.clang-tidy` of their own that leaves a few more out, each with
   its reason.
-- **Warnings:** the project's own code builds with `-Wall -Wextra -Wpedantic -Wshadow -Wconversion` (`/W4` with `clang-cl` and MSVC). Qt's and
+- **Warnings:** the project's own code builds with `-Wall -Wextra -Wpedantic -Wshadow -Wconversion` (`/W4` with `clang-cl`). Qt's and
   miniz's headers are system headers, so their warnings don't show.
 - **The `lint` preset** makes every warning an error, then fails on a file clang-format would change or anything clang-tidy
   reports. It needs clang-format and run-clang-tidy (Fedora's `clang-tools-extra`).

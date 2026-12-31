@@ -104,8 +104,6 @@ QByteArray makeHeader() {
     const links::SystemFacts facts = links::systemFacts();
 #if defined(__clang__)
     const QByteArray compiler = "Clang " __clang_version__;
-#elif defined(_MSC_VER)
-    const QByteArray compiler = "MSVC " + QByteArray::number(_MSC_FULL_VER);
 #else
     const QByteArray compiler = "an unknown compiler";
 #endif
@@ -244,9 +242,7 @@ LONG WINAPI onUnhandledException(EXCEPTION_POINTERS* info) {
 // handles heap corruption, so this never reports a crash that wasn't one.
 // AddressSanitizer's own handler maps the memory it keeps its records in as that is first touched, and comes after this one, which
 // must then touch none of it.
-#ifdef __clang__
 __attribute__((no_sanitize("address")))
-#endif
 LONG WINAPI onHeapCorruption(EXCEPTION_POINTERS* info) {
     if (info->ExceptionRecord->ExceptionCode == kHeapCorruption)
         writeReport(nameOf(kHeapCorruption), info->ExceptionRecord, *info->ContextRecord);
