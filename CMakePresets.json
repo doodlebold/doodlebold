@@ -93,11 +93,13 @@
       }
     },
     {
-      "name": "windows-msvc",
-      "displayName": "Windows: Visual Studio 2022 build with tests (needs VCPKG_ROOT and a Developer prompt)",
+      "name": "windows-clang",
+      "displayName": "Windows: build with the tests, with Clang and LLD (needs LLVM on the PATH, VCPKG_ROOT and a Developer prompt)",
       "inherits": "base",
       "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
       "cacheVariables": {
+        "CMAKE_C_COMPILER": "clang-cl",
+        "CMAKE_CXX_COMPILER": "clang-cl",
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
         "VCPKG_TARGET_TRIPLET": "x64-windows",
         "CMAKE_POLICY_DEFAULT_CMP0141": "NEW",
@@ -107,15 +109,6 @@
         "type": "equals",
         "lhs": "${hostSystemName}",
         "rhs": "Windows"
-      }
-    },
-    {
-      "name": "windows-clang",
-      "displayName": "Windows: build with the tests, with Clang and LLD (needs LLVM on the PATH, VCPKG_ROOT and a Developer prompt)",
-      "inherits": "windows-msvc",
-      "cacheVariables": {
-        "CMAKE_C_COMPILER": "clang-cl",
-        "CMAKE_CXX_COMPILER": "clang-cl"
       }
     },
     {
@@ -193,10 +186,6 @@
     {
       "name": "linux-release",
       "configurePreset": "linux-release"
-    },
-    {
-      "name": "windows-msvc",
-      "configurePreset": "windows-msvc"
     },
     {
       "name": "windows-clang",
@@ -376,10 +365,10 @@
       }
     },
     {
-      "name": "windows-msvc",
+      "name": "windows-clang",
       "displayName": "Windows: unit and UI tests, offscreen",
       "inherits": "test-before-commit",
-      "configurePreset": "windows-msvc",
+      "configurePreset": "windows-clang",
       "filter": {
         "include": {
           "label": "^(unit|ui)$"
@@ -390,10 +379,10 @@
       }
     },
     {
-      "name": "windows-msvc-brush-pixels",
-      "displayName": "Windows: every brush-pixel case against Windows' own checksum file",
+      "name": "windows-clang-brush-pixels",
+      "displayName": "Windows: every brush-pixel case",
       "inherits": "gate",
-      "configurePreset": "windows-msvc",
+      "configurePreset": "windows-clang",
       "filter": {
         "include": {
           "label": "^brush-pixels-all$"
@@ -402,18 +391,6 @@
           "name": "TimelapseCost|EffectSession\\.ALargeLayerDoesNotHoldUpTheCaller"
         }
       }
-    },
-    {
-      "name": "windows-clang",
-      "displayName": "Windows, Clang: unit and UI tests, offscreen",
-      "inherits": "windows-msvc",
-      "configurePreset": "windows-clang"
-    },
-    {
-      "name": "windows-clang-brush-pixels",
-      "displayName": "Windows, Clang: every brush-pixel case",
-      "inherits": "windows-msvc-brush-pixels",
-      "configurePreset": "windows-clang"
     },
     {
       "name": "windows-address-sanitizer",
@@ -555,23 +532,6 @@
         {
           "type": "test",
           "name": "linux-speed-budget"
-        }
-      ]
-    },
-    {
-      "name": "windows-msvc",
-      "steps": [
-        {
-          "type": "configure",
-          "name": "windows-msvc"
-        },
-        {
-          "type": "build",
-          "name": "windows-msvc"
-        },
-        {
-          "type": "test",
-          "name": "windows-msvc"
         }
       ]
     },

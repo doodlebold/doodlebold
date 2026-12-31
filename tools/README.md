@@ -5,8 +5,7 @@ workflows in `.github/workflows/` and every operating system run the same comman
 
 **The compiler** is Clang with the LLD linker, version 22 in every package. On Linux the presets ask for `clang`, `clang++` and LLD.
 On Windows the `windows-clang` presets ask for `clang-cl`, Clang taking the Microsoft compiler's options, with Visual Studio's C++
-library and Windows SDK, so the libraries built for that compiler (Qt's, vcpkg's) fit. The `windows-msvc` presets use the Microsoft
-compiler itself.
+library and Windows SDK, so the libraries built for that compiler (Qt's, vcpkg's) fit.
 CMake before 3.29 doesn't know how to ask for a linker and takes the system's own, which works too. The sanitizer presets also need
 Clang's sanitizer libraries and elfutils (Fedora's `compiler-rt` and `elfutils`), which names the functions in their reports.
 
