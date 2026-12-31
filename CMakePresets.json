@@ -119,6 +119,14 @@
       }
     },
     {
+      "name": "windows-address-sanitizer",
+      "displayName": "Windows: AddressSanitizer",
+      "inherits": "windows-clang",
+      "cacheVariables": {
+        "DOODLEBOLD_SANITIZE": "address"
+      }
+    },
+    {
       "name": "windows-clang-release",
       "displayName": "Windows: release build for the zip, with Clang and LLD",
       "inherits": "windows-clang",
@@ -193,6 +201,10 @@
     {
       "name": "windows-clang",
       "configurePreset": "windows-clang"
+    },
+    {
+      "name": "windows-address-sanitizer",
+      "configurePreset": "windows-address-sanitizer"
     },
     {
       "name": "windows-clang-release",
@@ -402,6 +414,27 @@
       "displayName": "Windows, Clang: every brush-pixel case",
       "inherits": "windows-msvc-brush-pixels",
       "configurePreset": "windows-clang"
+    },
+    {
+      "name": "windows-address-sanitizer",
+      "displayName": "Windows: unit and UI tests under ASan, speed checks left out",
+      "inherits": "gate",
+      "configurePreset": "windows-address-sanitizer",
+      "execution": {
+        "jobs": 2,
+        "timeout": 3600
+      },
+      "filter": {
+        "include": {
+          "label": "^(unit|ui)$"
+        },
+        "exclude": {
+          "name": "TimelapseCost|EffectSession\\.ALargeLayerDoesNotHoldUpTheCaller"
+        }
+      },
+      "environment": {
+        "GTEST_FILTER": "-TimelineUiTest.ThousandsOfFramesStayQuick:TimelineUiTest.BigCanvasStaysQuick:EffectsUiTest.LargeLayerDoesNotBlock"
+      }
     }
   ],
   "packagePresets": [
@@ -556,6 +589,23 @@
         {
           "type": "test",
           "name": "windows-clang"
+        }
+      ]
+    },
+    {
+      "name": "windows-address-sanitizer",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "windows-address-sanitizer"
+        },
+        {
+          "type": "build",
+          "name": "windows-address-sanitizer"
+        },
+        {
+          "type": "test",
+          "name": "windows-address-sanitizer"
         }
       ]
     },

@@ -5,8 +5,8 @@ workflows in `.github/workflows/` and every operating system run the same comman
 
 **The compiler** is Clang with the LLD linker, version 22 in every package. On Linux the presets ask for `clang`, `clang++` and LLD.
 On Windows the `windows-clang` presets ask for `clang-cl`, Clang taking the Microsoft compiler's options, with Visual Studio's C++
-library and Windows SDK, so the libraries built for that compiler (Qt's, vcpkg's) fit. The `windows-msvc` presets, with the Microsoft
-compiler itself, are kept only for its address sanitizer, until that works with `clang-cl`.
+library and Windows SDK, so the libraries built for that compiler (Qt's, vcpkg's) fit. The `windows-msvc` presets use the Microsoft
+compiler itself.
 CMake before 3.29 doesn't know how to ask for a linker and takes the system's own, which works too. The sanitizer presets also need
 Clang's sanitizer libraries and elfutils (Fedora's `compiler-rt` and `elfutils`), which names the functions in their reports.
 
@@ -30,6 +30,7 @@ Without it CMake drops the preset's settings as it changes the compiler, so a sa
 | Build an RPM and install it | `cmake --workflow --preset fedora-rpm`, then `sudo dnf install build-linux-release/*.rpm` | |
 | Build the Windows zip on Windows | `cmake --workflow --preset windows-zip` (a Developer prompt, `VCPKG_ROOT` set, LLVM's `bin` on the `PATH`) | |
 | Build and test on Windows | `cmake --workflow --preset windows-clang`, then `ctest --preset windows-clang-brush-pixels` for every brush-pixel case (the same prompt) | |
+| Look for memory errors on Windows (the plugin helper and the plugins are left out, as on Linux) | `cmake --workflow --preset windows-address-sanitizer` (the same prompt). Two `CrashReport` tests fail in it: they crash on purpose, and the sanitizer stops them first | 45 minutes after a build |
 | See whether a change made painting faster | `tools/compare_brush_speed.py` | 1 minute, plus building |
 | Check that painting keeps within its speed budget, on a quiet machine | `cmake --workflow --preset linux-speed-budget` | |
 | Check the formatting and clang-tidy of the lines a branch changed | `tools/lint_changed.py`, after an everyday build | Seconds |
