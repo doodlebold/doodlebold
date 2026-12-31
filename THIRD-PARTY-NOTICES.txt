@@ -18,7 +18,7 @@ What:     The application framework. Doodlebold uses the Qt modules Core, Gui,
           Widgets, OpenGL, OpenGLWidgets, Svg, Network, DBus and Multimedia (an
           animation's sound clips), and
           the Qt Wayland platform plugins (the Windows and AppImage packages
-          also contain the Qt plugins those modules need).
+          also contain the Qt libraries and plugins those modules need).
 Version:  6.8.3 in the Windows zip and the AppImage. The Fedora RPM uses
           Fedora's own Qt.
 Licence:  GNU Lesser General Public License version 3 (LGPLv3), with parts under
@@ -32,8 +32,9 @@ on Linux). You can replace them with your own build of the same Qt version:
 swap the files in the Windows zip's bin/ folder, or unpack the AppImage with
 --appimage-extract, replace the libraries and plugins in it, and run it.
 
-Timelapse export uses an FFmpeg program that you install yourself; Doodlebold
-runs it as a separate program and does not link it.
+Video, GIF and timelapse export use an FFmpeg program that you install yourself;
+Doodlebold runs it as a separate program and does not link it. The packages leave
+out the FFmpeg libraries that come with Qt.
 
 
 Code bundled inside Qt
@@ -54,6 +55,20 @@ Credits that those licences require:
 
   Other Qt-bundled code that ends up in the packages includes HarfBuzz, libpng,
   zlib, PCRE2 and double-conversion. See the page above for their licences.
+
+
+Mesa llvmpipe (Windows only)
+----------------------------
+
+What:     opengl32sw.dll, an OpenGL that draws without a graphics card. It comes
+          with Qt, which loads it where the graphics driver's OpenGL is missing
+          or too old.
+Version:  11.2.2, with LLVM 3.6 built in
+Licence:  MIT licence, with a part under the Boost Software License 1.0. LLVM is
+          under the University of Illinois/NCSA Open Source License.
+          Text: third_party/Mesa-llvmpipe-LICENSE.txt
+Source:   https://archive.mesa3d.org/older-versions/11.x/11.2.2/
+          https://releases.llvm.org/
 
 
 libjpeg-turbo

@@ -409,7 +409,13 @@ if(MSVC)
   set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION ${CMAKE_INSTALL_BINDIR})
   include(InstallRequiredSystemLibraries)
   # Qt's DLLs and plugins beside the exe, as windeployqt puts them (the windows-zip preset packs the result).
-  qt_generate_deploy_app_script(TARGET doodlebold OUTPUT_SCRIPT qt_deploy NO_TRANSLATIONS)
+  # FFmpeg and Direct3D's shader compilers stay out: sound plays through QAudioSink, which is in Qt Multimedia itself and not in its
+  # FFmpeg plugin, and the canvas is drawn with OpenGL. Before Qt 6.7 the script takes no options for windeployqt, and they go in.
+  set(deploy_options)
+  if(Qt6_VERSION VERSION_GREATER_EQUAL 6.7)
+    set(deploy_options DEPLOY_TOOL_OPTIONS --exclude-plugins ffmpegmediaplugin --no-system-d3d-compiler --no-system-dxc-compiler)
+  endif()
+  qt_generate_deploy_app_script(TARGET doodlebold OUTPUT_SCRIPT qt_deploy NO_TRANSLATIONS ${deploy_options})
   install(SCRIPT ${qt_deploy})
   # libjpeg-turbo's DLL too: Qt's deploy script copies only Qt's, and vcpkg copies it only into the build folder.
   install(FILES "$<TARGET_FILE_DIR:doodlebold>/jpeg62.dll" DESTINATION ${CMAKE_INSTALL_BINDIR})
@@ -432,6 +438,8 @@ install(FILES ${CMAKE_SOURCE_DIR}/third_party/core-math/LICENSE DESTINATION ${CM
 install(FILES ${CMAKE_SOURCE_DIR}/third_party/LGPL-3.0.txt ${CMAKE_SOURCE_DIR}/third_party/GPL-3.0.txt
               ${CMAKE_SOURCE_DIR}/third_party/LGPL-2.1.txt ${CMAKE_SOURCE_DIR}/THIRD-PARTY-NOTICES.txt
         DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/doodlebold)
+# ... and the licence of the software OpenGL that comes with Qt in the Windows zip.
+install(FILES ${CMAKE_SOURCE_DIR}/third_party/Mesa-llvmpipe-LICENSE.txt DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/doodlebold)
 
 # The process a format plugin runs in (src/plugin_host, io::PluginHost), next to the program. It links nothing of Doodlebold's and,
 # statically, no runtime: it is started where it may read only itself and the plugin.

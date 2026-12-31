@@ -31,13 +31,21 @@ chmod +x linuxdeploy linuxdeploy-plugin-qt
 version=$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' build-linux-release/CMakeCache.txt)
 export LDAI_OUTPUT="Doodlebold-$version-x86_64.AppImage"
 cp "$ICON" AppDir/doodlebold.png  # appimagetool makes .DirIcon from it
+
+# linuxdeploy's Qt plugin copies every multimedia plugin it finds and takes no list of ones to leave out, so they are out of its
+# sight while it packs. Sound needs none (QAudioSink is in Qt Multimedia itself), and Qt's would bring FFmpeg and Qt Quick along.
+multimedia_plugins="$QT_ROOT_DIR/plugins/multimedia"
+mv "$multimedia_plugins" "$multimedia_plugins-left-out"
+trap 'mv "$multimedia_plugins-left-out" "$multimedia_plugins"' EXIT
+
 ./linuxdeploy --appdir AppDir --plugin qt --desktop-file AppDir/usr/share/applications/doodlebold.desktop \
   --icon-file "$ICON" --output appimage
 
-# The animation's sound plays through Qt Multimedia and its backend plugin: 0.1.53 shipped without them, and played no sound.
-for file in libQt6Multimedia.so.6 libffmpegmediaplugin.so; do
-  [ -n "$(find AppDir -name "$file")" ] || { echo "The AppImage has no $file" >&2; exit 1; }
-done
+# The animation's sound plays through Qt Multimedia: 0.1.53 shipped without it, and played no sound.
+[ -n "$(find AppDir -name libQt6Multimedia.so.6)" ] || { echo "The AppImage has no libQt6Multimedia.so.6" >&2; exit 1; }
+# THIRD-PARTY-NOTICES.txt doesn't list FFmpeg's libraries, so a package that holds them can't go out.
+ffmpeg=$(find AppDir -name 'libavcodec.so*' -o -name libffmpegmediaplugin.so)
+[ -z "$ffmpeg" ] || { echo "The AppImage holds FFmpeg: $ffmpeg" >&2; exit 1; }
 
 # The AppImage takes glibc and libstdc++ from the system it runs on, so a file that asks for a newer one wouldn't start there.
 newest_asked_for() {  # <GLIBC or GLIBCXX>, over every program and library in the package
