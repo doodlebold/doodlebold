@@ -94,7 +94,7 @@
     },
     {
       "name": "windows-clang",
-      "displayName": "Windows: build with the tests, with Clang and LLD (needs LLVM on the PATH, VCPKG_ROOT and a Developer prompt)",
+      "displayName": "Windows: build with the tests, with Clang and LLD (needs LLVM on the PATH, VCPKG_ROOT and the x64 Native Tools prompt)",
       "inherits": "base",
       "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
       "cacheVariables": {

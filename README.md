@@ -148,9 +148,12 @@ cmake --workflow --preset test-before-commit
 ### Windows
 
 It builds with Clang and Visual Studio's libraries. You need [LLVM](https://releases.llvm.org) 22
-(`winget install LLVM.LLVM`), Visual Studio 2022 or its Build Tools with the C++ desktop workload, for the C++ library and the Windows
-SDK, Qt 6.5 or newer (MSVC 2022 64-bit, with its Qt Multimedia add-on), CMake 3.25 or newer, and `vcpkg install gtest libjpeg-turbo`.
-In a Developer prompt, with `VCPKG_ROOT` set and LLVM's and Qt's `bin` folders on the `PATH`:
+(`winget install LLVM.LLVM --version 22.1.8`; without the version it installs the newest), Visual Studio 2022 or its Build Tools with
+the C++ desktop workload, for the C++ library and the Windows SDK, Qt 6.5 or newer (MSVC 2022 64-bit, with its Qt Multimedia add-on),
+CMake 3.25 or newer, and `vcpkg install gtest libjpeg-turbo`.
+
+Open the "x64 Native Tools Command Prompt for VS 2022" (the plain Developer Command Prompt builds 32-bit programs, which fails). Set
+`VCPKG_ROOT` after opening it, as Visual Studio can point it at its own vcpkg, and put LLVM's and Qt's `bin` folders on the `PATH`:
 
 ```bat
 cmake --workflow --preset windows-clang
