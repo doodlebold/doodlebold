@@ -140,7 +140,7 @@ build/tests/doodlebold_brush_pixels --write tests/fixtures/brush-pixels
 Every system paints the same pixels, so there is one `checksums.txt`, and anyone can write it, on Linux or Windows.
 
 - **The compiler:** `cmake/FloatingPoint.cmake` forbids fused multiply-adds, fast-math and processor-specific flags. The painting
-  files are built with AVX2 and nothing newer (`-mavx2`, `/arch:AVX2`), and the program refuses processors without AVX2 at start-up.
+  files are built with AVX2 and nothing newer (`-mavx2`), and the program refuses processors without AVX2 at start-up.
 - **The maths library:** every system rounds `pow`, `expm1`, `sin` and the like a little differently. With the system's own, MinGW-w64
   painted 141 of the 479 cases otherwise than Linux. So the painting calls one copy of these functions, built into the program,
   through `src/core/util/Maths.h`: musl's (`third_party/musl/`), and for speed CORE-MATH's float `expm1` and `log1p`
