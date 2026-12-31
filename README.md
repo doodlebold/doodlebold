@@ -179,8 +179,9 @@ cmake --workflow --preset windows-mingw-zip
 - 📦 [miniz](https://github.com/richgel999/miniz) (MIT, `third_party/miniz/`) reads `.zip` packs.
 - 🧮 The painting's maths functions are [musl](https://musl.libc.org/)'s and [CORE-MATH](https://core-math.gitlabpages.inria.fr/)'s
   (both MIT, `third_party/musl/` and `third_party/core-math/`), so every system paints the same pixels.
-- 🧰 Everything else is Qt (LGPLv3), libjpeg-turbo and the platform: see `THIRD-PARTY-NOTICES.txt`. FFmpeg runs as a separate
-  program and is never linked.
+- 🧰 Everything else is Qt (LGPLv3), libjpeg-turbo and the platform: see `THIRD-PARTY-NOTICES.txt`. The FFmpeg used for export
+  runs as a separate program and is never linked. The Windows and AppImage packages also hold the FFmpeg libraries that come
+  with Qt (LGPLv2.1+).
 
 Doodlebold is an independent project, not affiliated with SYSTEMAX, the makers of PaintTool SAI.
 

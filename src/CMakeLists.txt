@@ -436,6 +436,10 @@ install(FILES ${CMAKE_SOURCE_DIR}/third_party/core-math/LICENSE DESTINATION ${CM
 install(FILES ${CMAKE_SOURCE_DIR}/third_party/LGPL-3.0.txt ${CMAKE_SOURCE_DIR}/third_party/GPL-3.0.txt
               ${CMAKE_SOURCE_DIR}/third_party/LGPL-2.1.txt ${CMAKE_SOURCE_DIR}/THIRD-PARTY-NOTICES.txt
         DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/doodlebold)
+# ... and the notices of the libraries that come with Qt in the Windows zip and the AppImage.
+install(FILES ${CMAKE_SOURCE_DIR}/third_party/FFmpeg-NOTICES.txt ${CMAKE_SOURCE_DIR}/third_party/Mesa-llvmpipe-LICENSE.txt
+              ${CMAKE_SOURCE_DIR}/third_party/DirectXShaderCompiler-NOTICES.txt
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/doodlebold)
 
 # The process a format plugin runs in (src/plugin_host, io::PluginHost), next to the program. It links nothing of Doodlebold's and,
 # statically, no runtime: it is started where it may read only itself and the plugin.
