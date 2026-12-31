@@ -1,11 +1,6 @@
-# TEMPLATE: complete and valid, kept to the essentials. It has never run, as the repository has no remote yet. Once it has one:
-#   1. Push, open a pull request, and check that both jobs start (Settings > Actions must allow workflows).
-#   2. Make both jobs required checks of the default branch (Settings > Branches).
-#   3. Check the Windows job builds at all: nothing here has been compiled with MSVC yet, and the setup action sets VCPKG_ROOT
-#      before ilammy/msvc-dev-cmd runs, which might change it.
-#   4. The Windows brush pixels are checked after a merge (ci.yml) and not here: they take about as long as the rest of the
-#      Windows job, and the Linux job already checks some of them.
 # Every job builds and tests through CMakePresets.json, the commands a developer runs; .github/actions/setup installs what each needs.
+# The Windows brush pixels are checked after a merge (ci.yml) and not here: they take about as long as the rest of the Windows job,
+# and the Linux job already checks some of them.
 name: Build and test a pull request
 
 on:
@@ -19,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  linux-gcc:
+  linux-clang:
     # The reference platform: x86-64 with glibc, whose checksums the brush pixels hold to the bit.
     runs-on: ubuntu-24.04
     container: registry.fedoraproject.org/fedora:44
@@ -33,7 +28,7 @@ jobs:
       - name: Build, then the checks before a commit
         run: cmake --workflow --preset test-before-commit
 
-  windows-msvc:
+  windows-clang:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -43,4 +38,4 @@ jobs:
           platform: windows
 
       - name: Build, then the unit and UI tests
-        run: cmake --workflow --preset windows-msvc
+        run: cmake --workflow --preset windows-clang

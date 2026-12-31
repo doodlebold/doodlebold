@@ -14,6 +14,7 @@
 #include "ui/PluginQuestions.h"
 #include "ui/MainWindow.h"
 #include "ScreenshotSupport.h"
+#include "../unit/ShortName.h"
 
 #include <QAction>
 #include <QApplication>
@@ -1241,7 +1242,46 @@ TEST_F(FileUiTest, OtherLetterCaseIsTheSameFile) {
     ASSERT_TRUE(files->openFile(path("PICTURE.doodle")));
     EXPECT_EQ(files->recentFiles().filter(QStringLiteral("picture.doodle"), Qt::CaseInsensitive).size(), 1);
 }
+
+// And by its short name: found where it is open, opened as the canvas of its file, and saved over under its long name.
+TEST_F(FileUiTest, ShortNameIsTheSameFile) {
+    const QString name = QStringLiteral("Walk animation.doodle");
+    const Document saved(QSize(8, 8), Qt::white);
+    ASSERT_TRUE(io::saveFile(saved.content(), dir.filePath(name), *FormatRegistry::instance().byId(QStringLiteral("doodle"))).ok());
+    const QString shortPath = doodlebold::test::shortNameOf(dir.filePath(name));
+    if (shortPath.isEmpty())
+        GTEST_SKIP() << "this drive gives files no short names";
+    ASSERT_TRUE(files->openFile(dir.filePath(name)));
+    ASSERT_TRUE(files->openFile(shortPath));
+    EXPECT_EQ(tabs.count(), 1);
+    ASSERT_TRUE(tabs.requestCloseTab(0));
+    ASSERT_TRUE(files->openFile(shortPath));
+    EXPECT_EQ(QFileInfo(doc()->filePath()).fileName(), name);
+    EXPECT_EQ(files->recentFiles().size(), 1);
+    files->saveAnswer = shortPath;
+    ASSERT_TRUE(files->saveAs(doc()));
+    EXPECT_EQ(QFileInfo(doc()->filePath()).fileName(), name);
+    EXPECT_EQ(QDir(dir.path()).entryList(QDir::Files), QStringList{name});
+    EXPECT_EQ(files->recentFiles().size(), 1);
+}
 #endif
+
+// A file open already is found by any path of it.
+TEST_F(FileUiTest, OtherPathIsTheSameFile) {
+    ASSERT_TRUE(QDir(dir.path()).mkdir(QStringLiteral("art")));
+    const Document saved(QSize(8, 8), Qt::white);
+    ASSERT_TRUE(io::saveFile(saved.content(), path("art/walk.doodle"), *FormatRegistry::instance().byId(QStringLiteral("doodle"))).ok());
+    QStringList others = {path("art/../art/walk.doodle")};
+#ifdef Q_OS_UNIX
+    ASSERT_TRUE(QFile::link(path("art"), path("linked")));
+    others << path("linked/walk.doodle");
+#endif
+    ASSERT_TRUE(files->openFile(path("art/walk.doodle")));
+    for (const QString& other : others)
+        ASSERT_TRUE(files->openFile(other));
+    EXPECT_EQ(tabs.count(), 1);
+    EXPECT_EQ(files->recentFiles().size(), 1);
+}
 
 TEST_F(FileUiTest, OpenedPictureIsUnsaved) {
     const QImage img = solid(QSize(40, 30), QColor(30, 60, 90));

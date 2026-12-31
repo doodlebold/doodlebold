@@ -1,11 +1,11 @@
 #include "core/selection/MagicWand.h"
 
 #include "core/io/FileLimits.h"
+#include "core/selection/WandAreas.h"
 #include "core/util/ParallelFor.h"
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstdlib>
 #include <memory>
 #include <utility>
@@ -15,13 +15,16 @@ namespace doodlebold::selection {
 
 namespace {
 
-// Enclosed Transparent Area reaches this far under the soft edge of the lines around it.
-constexpr int kFringeReach = 2;
-// Squared distance standing for "no such pixel anywhere".
-constexpr float kFar = 1e20f;
-// Whole-canvas passes over rows hand the workers this many rows at a time: enough that a job outlasts the hand-out, and that the
-// distance pass keeps one scratch for all of them.
+using wand_areas::LineMap;
+
+// The named values are explained in docs/brush-engine/magic-wand.md.
+constexpr int kSolid = 252;     // of 255: a pixel this solid is never reached into
+constexpr int kWidestLine = 48;  // px: anything wider is a shape, reached into only up its soft edge
+constexpr int kLevelSteps = 1;  // px in a row the reach may go on in a shape without the shape getting more solid
+constexpr int kSolidities = 256;  // values a pixel's solidity can have
+// Whole-canvas passes over rows hand the workers this many rows at a time: enough that a job outlasts the hand-out.
 constexpr int kRowsAJob = 16;
+constexpr std::size_t kStopEvery = 1 << 16;  // pixels between two looks at `stop` in the passes on one thread
 
 // Leaves each value unset as the grid is made, for a pass that writes every one itself on the workers: zeroing the canvas's grid
 // of pixels on one thread first was a sixth of a click on a blank layer.
@@ -91,32 +94,56 @@ int difference(const Pixel& a, const Pixel& b) {
     return most;
 }
 
-// The pixels the area may take in: transparent enough, or close enough to the clicked colour. `every` says whether all of them may.
-Mask joinable(const Grid<Pixel>& px, const QPoint& seed, const WandOptions& o, bool& every) {
-    Mask out(px.width, px.height, Unset{});
+// `work` for each run of kRowsAJob rows of `height`, on the workers: its first row and the one after its last.
+template <typename Work> void forRows(int height, const Work& work) {
+    parallelFor((height + kRowsAJob - 1) / kRowsAJob, [&](int job) { work(job * kRowsAJob, std::min(height, (job + 1) * kRowsAJob)); });
+}
+
+// What a search looks at: how far each pixel is from joining the area, and how far it may be. In Enclosed Transparent Area that is
+// how solid it is, else how far its colour is from the clicked one's.
+struct Search {
+    LineMap away;
+    int limit = 0;
+    bool everyPixel = false;  // whether all of them may join
+
+    std::size_t index(const QPoint& p) const { return std::size_t(p.y()) * std::size_t(away.width()) + std::size_t(p.x()); }
+    bool open(std::size_t i) const { return away[i] <= limit; }
+};
+
+Search measured(const Grid<Pixel>& px, const QPoint& seed, const WandOptions& o) {
+    const bool enclosed = o.mode == WandMode::EnclosedTransparent;
+    Search out{LineMap(px.width, px.height), std::clamp(enclosed ? o.transparencyRange : o.colourThreshold, 0, 255)};
     const Pixel clicked = px.at(seed.x(), seed.y());
-    const int jobs = (px.height + kRowsAJob - 1) / kRowsAJob;
-    std::vector<std::uint8_t> everyInJob(static_cast<std::size_t>(jobs), 1);
-    parallelFor(jobs, [&](int job) {
-        const std::size_t from = px.index(0, job * kRowsAJob), to = px.index(0, std::min(px.height, (job + 1) * kRowsAJob));
-        std::uint8_t all = 1;
-        for (std::size_t i = from; i < to; ++i) {
-            out.v[i] = o.mode == WandMode::EnclosedTransparent ? px.v[i][3] <= o.transparencyRange
-                                                               : difference(px.v[i], clicked) <= o.colourThreshold;
-            all &= out.v[i];
+    std::atomic<bool> every = true;
+    forRows(px.height, [&](int first, int end) {
+        bool all = true;
+        for (std::size_t i = px.index(0, first); i < px.index(0, end); ++i) {
+            out.away[i] = std::uint8_t(enclosed ? px.v[i][3] : difference(px.v[i], clicked));
+            all = all && out.open(i);
         }
-        everyInJob[std::size_t(job)] = all;
+        if (!all)
+            every = false;
     });
-    every = std::ranges::all_of(everyInJob, [](std::uint8_t all) { return all != 0; });
+    out.everyPixel = every;
     return out;
 }
 
-// The connected part of `allowed` around the seed, a row's run at a time.
-Mask floodFrom(const Mask& allowed, const QPoint& seed, bool eight) {
+// Every pixel that may join, joined to the clicked one or not.
+Mask openPixels(const Search& search) {
+    Mask out(search.away.width(), search.away.height(), Unset{});
+    forRows(out.height, [&](int first, int end) {
+        for (std::size_t i = out.index(0, first); i < out.index(0, end); ++i)
+            out.v[i] = search.open(i) ? 1 : 0;
+    });
+    return out;
+}
+
+// The part of `allowed` around the seed that is joined to it, by corners too, a row's run at a time.
+Mask floodFrom(const Mask& allowed, const QPoint& seed) {
     Mask region(allowed.width, allowed.height);
     if (!allowed.at(seed.x(), seed.y()))
         return region;
-    const int reach = eight ? 1 : 0;  // diagonal neighbours: look one pixel further along the rows above and below
+    constexpr int reach = 1;  // diagonal neighbours: look one pixel further along the rows above and below
     std::vector<QPoint> todo{seed};
     while (!todo.empty()) {
         const QPoint p = todo.back();
@@ -145,169 +172,183 @@ Mask floodFrom(const Mask& allowed, const QPoint& seed, bool eight) {
     return region;
 }
 
-// The squared distance transform along one row or column (Felzenszwalb and Huttenlocher, "Distance Transforms of Sampled
-// Functions", 2012): the lower envelope of the parabolas rooted at each sample. Its scratch is kept from one line to the next.
-struct Envelope {
-    std::vector<float> in;
-    std::vector<int> roots;
-    std::vector<float> bounds;
-    explicit Envelope(std::size_t longest) : in(longest), roots(longest), bounds(longest + 1) {}
+// Whose each pixel is, while the areas reach under the lines: the clicked area's, another's, or a line's that none has reached. The
+// first three as wand_areas::joinedTo gives them.
+enum Side : std::uint8_t {
+    kLine = 0,
+    kClicked = 1,  // the value of a mask's inside, so that the sides become the mask
+    kOther = 2,
+    kShape = 3,  // as kLine, within a shape wider than a line
 };
 
-// A line all 0 or all kFar comes out as it went in, so it is left alone. All 0: each sample's parabola meets the last one's at
-// the half-way point, exact in float for any canvas, so every sample keeps its own, at 0. All kFar: the result is kFar plus a
-// squared distance of at most kMaxCanvasSide², 2^28, under half of kFar's float step (2^43), so it rounds back to kFar.
-static_assert(double(kMaxCanvasSide) * kMaxCanvasSide < 0x1p42, "kFar's float step must swallow any squared distance");
-bool leftAsItIs(const float* f, int n) {
-    return (f[0] == 0.0f || f[0] == kFar) && std::all_of(f, f + n, [first = f[0]](float v) { return v == first; });
+template <typename IsClicked> Mask sidesOf(const Search& search, const IsClicked& isClicked) {
+    Mask out(search.away.width(), search.away.height(), Unset{});
+    forRows(out.height, [&](int first, int end) {
+        for (std::size_t i = out.index(0, first); i < out.index(0, end); ++i)
+            out.v[i] = isClicked(i) ? kClicked : search.open(i) ? kOther : kLine;
+    });
+    return out;
 }
 
-void distanceAlong(float* f, int n, Envelope& e) {
-    if (leftAsItIs(f, n))
-        return;
-    std::copy_n(f, n, e.in.begin());
-    const std::vector<float>& in = e.in;
-    std::vector<int>& roots = e.roots;
-    std::vector<float>& bounds = e.bounds;
-    int k = 0;
-    roots[0] = 0;
-    bounds[0] = -kFar;
-    bounds[1] = kFar;
-    for (int q = 1; q < n; ++q) {
-        float s = 0;
-        while (true) {
-            const int r = roots[std::size_t(k)];
-            const double rise = (double(in[std::size_t(q)]) + double(q) * q) - (double(in[std::size_t(r)]) + double(r) * r);
-            s = float(rise / double(2 * (q - r)));
-            if (s > bounds[std::size_t(k)] || k == 0)
-                break;
-            --k;
+// The rectangle round everything `holds(x, y)` in rows of `height`, `width` long; found on the workers.
+template <typename Holds> QRect boundsOf(int width, int height, const Holds& holds) {
+    std::vector<QRect> found(static_cast<std::size_t>((height + kRowsAJob - 1) / kRowsAJob));
+    forRows(height, [&](int first, int end) {
+        QRect& bounds = found[std::size_t(first / kRowsAJob)];
+        for (int y = first; y < end; ++y) {
+            int left = 0, right = width - 1;
+            while (left < width && !holds(left, y))
+                ++left;
+            while (right > left && !holds(right, y))
+                --right;
+            if (left < width)
+                bounds |= QRect(QPoint(left, y), QPoint(right, y));
         }
-        if (s <= bounds[std::size_t(k)])
-            k = -1;  // the first parabola is hidden too: this one starts the envelope
-        ++k;
-        roots[std::size_t(k)] = q;
-        bounds[std::size_t(k)] = k == 0 ? -kFar : s;
-        bounds[std::size_t(k) + 1] = kFar;
-    }
-    k = 0;
-    for (int q = 0; q < n; ++q) {
-        while (bounds[std::size_t(k) + 1] < float(q))
-            ++k;
-        const int r = roots[std::size_t(k)];
-        f[q] = float((q - r) * (q - r)) + in[std::size_t(r)];
-    }
-}
-
-// The columns' pass copies out a strip of this many adjacent columns at a time, reading the grid a row's part at a time instead
-// of a float a row, and works each column on its own copy. 16 floats are one 64-byte cache line. Also tried, on one thread with
-// Gap Tolerance 4 on 8000 px line art: 8 columns took 1.5 % longer, 32 and 64 about 0.5 % and 1.5 % less. 16 was kept because a
-// strip of a 16384 px column then needs 1 MiB of scratch a worker, which stays in the cache where 64 columns' 4 MiB doesn't.
-constexpr int kStripColumns = 16;
-
-// The squared distance from every pixel to the nearest pixel of `mask` that holds `value`. Each column, and then each row, is
-// worked out on its own, so they go to the workers.
-Grid<float> squaredDistanceTo(const Mask& mask, std::uint8_t value) {
-    Grid<float> d(mask.width, mask.height);
-    for (std::size_t i = 0; i < mask.v.size(); ++i)
-        d.v[i] = mask.v[i] == value ? 0.0f : kFar;
-    const int height = d.height, width = d.width;
-    parallelFor((width + kStripColumns - 1) / kStripColumns, [&](int strip) {
-        const int left = strip * kStripColumns, columns = std::min(kStripColumns, width - left);
-        Envelope e{std::size_t(height)};
-        std::vector<float> copy(std::size_t(columns) * std::size_t(height));
-        for (int y = 0; y < height; ++y)
-            for (int c = 0; c < columns; ++c)
-                copy[std::size_t(c) * std::size_t(height) + std::size_t(y)] = d.at(left + c, y);
-        for (int c = 0; c < columns; ++c)
-            distanceAlong(&copy[std::size_t(c) * std::size_t(height)], height, e);
-        for (int y = 0; y < height; ++y)
-            for (int c = 0; c < columns; ++c)
-                d.at(left + c, y) = copy[std::size_t(c) * std::size_t(height) + std::size_t(y)];
     });
-    parallelFor((height + kRowsAJob - 1) / kRowsAJob, [&](int job) {
-        Envelope e{std::size_t(width)};
-        for (int y = job * kRowsAJob; y < std::min(height, (job + 1) * kRowsAJob); ++y)
-            distanceAlong(&d.at(0, y), width, e);
+    QRect all;
+    for (const QRect& bounds : found)
+        all |= bounds;
+    return all;
+}
+
+// Marks what is wider than a line: every disc kWidestLine across that fits within the lines (their morphological opening), and as far past
+// it as a square's corner is. Seen in squares of kShapeBlock pixels, as the whole canvas's pixels took as long as the rest of a click.
+constexpr int kShapeBlock = 4;
+constexpr int kShapeRadius = kWidestLine / 2 / kShapeBlock;  // in squares, as every distance here
+constexpr int kCorner2 = 2 * kShapeRadius * kShapeRadius;    // squared: from the middle of the last disc in a square's corner to its tip
+constexpr int kCornerCap = 2 * kShapeRadius;                 // how far that is measured: past the tip
+static_assert(kCornerCap * kCornerCap > kCorner2);
+
+void markShapes(Mask& sides, const Search& search, const QRect& within) {
+    constexpr int kUnmarked = 0;  // a map's squares over it are what the distance is measured to
+    const QRect read = within.adjusted(-kWidestLine, -kWidestLine, kWidestLine, kWidestLine) & QRect(0, 0, sides.width, sides.height);
+    const auto squares = [](int pixels) { return (pixels + kShapeBlock - 1) / kShapeBlock; };
+    const int across = squares(sides.width), down = squares(sides.height);
+    LineMap marks(across, down);
+    const auto forSquares = [&](const auto& visit) {
+        parallelFor(read.bottom() / kShapeBlock - read.top() / kShapeBlock + 1, [&](int job) {
+            const int by = read.top() / kShapeBlock + job;
+            for (int bx = read.left() / kShapeBlock; bx <= read.right() / kShapeBlock; ++bx)
+                visit(bx, by);
+        });
+    };
+    // `visit(first, end)` for each row of a square's pixels, until one says false.
+    const auto forItsRows = [&](int bx, int by, const auto& visit) {
+        const int left = bx * kShapeBlock, end = std::min(sides.width, left + kShapeBlock);
+        for (int y = by * kShapeBlock; y < std::min(sides.height, (by + 1) * kShapeBlock); ++y)
+            if (!visit(sides.index(left, y), sides.index(end, y)))
+                return false;
+        return true;
+    };
+    std::fill_n(marks.row(0), std::size_t(across) * std::size_t(down), std::uint8_t(1));
+    forSquares([&](int bx, int by) {
+        const bool line = forItsRows(bx, by, [&](std::size_t i, std::size_t end) {
+            while (i < end && !search.open(i))
+                ++i;
+            return i == end;
+        });
+        marks.row(by)[bx] = line ? 0 : 1;
     });
-    return d;
+    const auto toOpen = wand_areas::distanceToLines(marks, kShapeRadius, kUnmarked);
+    std::atomic<bool> any = false;
+    parallelFor(down, [&](int by) {
+        bool here = false;
+        for (int bx = 0; bx < across; ++bx) {
+            marks.row(by)[bx] = toOpen.row(by)[bx] >= kShapeRadius * kShapeRadius ? 1 : 0;
+            here = here || marks.row(by)[bx];
+        }
+        if (here)
+            any = true;
+    });
+    if (!any)
+        return;
+    const auto toMiddle = wand_areas::distanceToLines(marks, kCornerCap, kUnmarked);
+    forSquares([&](int bx, int by) {
+        if (toMiddle.row(by)[bx] <= kCorner2)
+            forItsRows(bx, by, [&](std::size_t i, std::size_t end) {
+                std::replace(sides.v.data() + i, sides.v.data() + end, std::uint8_t(kLine), std::uint8_t(kShape));
+                return true;
+            });
+    });
 }
 
-// The allowed pixels further than `limit` from every pixel `allowed` leaves out, `limit` being a squared distance: the radius's
-// square, or less where the seed is nearer a wall. Its distance grid is freed on return, before the next is made, so Gap
-// Tolerance never holds two at once.
-Mask roomyPart(const Mask& allowed, const QPoint& seed, float radius, float& limit) {
-    const Grid<float> toWall = squaredDistanceTo(allowed, 0);
-    limit = std::min(radius * radius, toWall.at(seed.x(), seed.y()) - 1.0f);
-    Mask roomy(allowed.width, allowed.height);
-    for (std::size_t i = 0; i < roomy.v.size(); ++i)
-        roomy.v[i] = allowed.v[i] && toWall.v[i] > limit;
-    return roomy;
+struct Reached {
+    std::uint16_t x, y;
+    std::uint8_t side;
+    std::uint8_t level;  // steps in a row without the line getting more solid
+};
+static_assert(kMaxCanvasSide <= UINT16_MAX);
+
+bool unreached(std::uint8_t side) {
+    return side == kLine || side == kShape;
 }
 
-// The allowed pixels within `reach` of the core.
-Mask nearTheCore(const Mask& allowed, const Mask& core, float reach) {
-    const Grid<float> toCore = squaredDistanceTo(core, 1);
-    Mask near(allowed.width, allowed.height);
-    for (std::size_t i = 0; i < near.v.size(); ++i)
-        near.v[i] = allowed.v[i] && toCore.v[i] <= reach * reach;
-    return near;
-}
-
-// Gap Tolerance: the area is first found as if the lines around it were thicker by half the gap, so it can't pass through a gap
-// that narrow, and then grows back out to the lines. A click in a place narrower than that still fills it.
-Mask fillClosingGaps(const Mask& allowed, const QPoint& seed, int gap, bool eight) {
-    const float radius = float(gap + 1) / 2.0f;
-    float limit = 0.0f;
-    const Mask core = floodFrom(roomyPart(allowed, seed, radius, limit), seed, eight);
-    const float back = std::sqrt(std::max(limit, 0.0f)) + 1.0f;
-    return floodFrom(nearTheCore(allowed, core, back), seed, eight);
-}
-
-// The region's pixels with a neighbour outside it, row by row. The workers find them a job of rows each, joined in order.
-std::vector<QPoint> edgeOf(const Mask& region) {
-    const int jobs = (region.height + kRowsAJob - 1) / kRowsAJob;
-    std::vector<std::vector<QPoint>> found(static_cast<std::size_t>(jobs));
-    parallelFor(jobs, [&](int job) {
-        std::vector<QPoint>& edge = found[std::size_t(job)];
-        for (int y = job * kRowsAJob; y < std::min(region.height, (job + 1) * kRowsAJob); ++y)
-            for (int x = 0; x < region.width; ++x) {
-                if (!region.at(x, y))
+// The lines' outermost pixels, each beside an area, in the canvas's order.
+std::vector<Reached> outermost(const Mask& sides, const LineMap& solid, const QRect& within) {
+    std::vector<std::vector<Reached>> found(static_cast<std::size_t>((within.height() + kRowsAJob - 1) / kRowsAJob));
+    forRows(within.height(), [&](int first, int end) {
+        for (int y = within.top() + first; y < within.top() + end; ++y)
+            for (int x = within.left(); x <= within.right(); ++x) {
+                if (!unreached(sides.at(x, y)) || solid.row(y)[x] >= kSolid)
                     continue;
-                for (const QPoint n : {QPoint(x - 1, y), QPoint(x + 1, y), QPoint(x, y - 1), QPoint(x, y + 1)})
-                    if (region.contains(n.x(), n.y()) && !region.at(n.x(), n.y())) {
-                        edge.emplace_back(x, y);
+                for (const QPoint n : {QPoint(x, y - 1), QPoint(x - 1, y), QPoint(x + 1, y), QPoint(x, y + 1)})
+                    if (within.contains(n) && !unreached(sides.at(n.x(), n.y()))) {
+                        found[std::size_t(first / kRowsAJob)].push_back({std::uint16_t(x), std::uint16_t(y), sides.at(n.x(), n.y()), 0});
                         break;
                     }
             }
     });
-    std::vector<QPoint> edge;
-    for (const std::vector<QPoint>& part : found)
-        edge.insert(edge.end(), part.begin(), part.end());
-    return edge;
+    std::vector<Reached> out;
+    for (const std::vector<Reached>& part : found)
+        out.insert(out.end(), part.begin(), part.end());
+    return out;
 }
 
-// Enclosed Transparent Area reaches under the soft edge of the lines around it, climbing each line's fringe while it gets more
-// solid, so a fill leaves no pale ring inside the lines. Never into a fully solid pixel.
-void reachUnderLines(Mask& region, const Grid<Pixel>& px, int transparent) {
-    std::vector<QPoint> frontier = edgeOf(region);
-    for (int step = 0; step < kFringeReach && !frontier.empty(); ++step) {
-        std::vector<QPoint> next;
-        for (const QPoint p : frontier) {
-            const int from = px.at(p.x(), p.y())[3];
-            for (const QPoint n :
-                 {QPoint(p.x() - 1, p.y()), QPoint(p.x() + 1, p.y()), QPoint(p.x(), p.y() - 1), QPoint(p.x(), p.y() + 1)}) {
-                if (!region.contains(n.x(), n.y()) || region.at(n.x(), n.y()))
-                    continue;
-                const int alpha = px.at(n.x(), n.y())[3];
-                if (alpha > transparent && alpha < 255 && alpha >= from) {
-                    region.at(n.x(), n.y()) = 1;
-                    next.push_back(n);
-                }
-            }
-        }
-        frontier = std::move(next);
+// The clicked area and every other reach under the lines at once, the least solid pixels first, so they meet on a line's darkest part
+// and none goes round a line's end to its other side (a watershed: Vincent and Soille 1991). In a shape wider than a line they only
+// climb its soft edge, so no ring is left inside it.
+void reachUnderLines(Mask& sides, const LineMap& solid, const QRect& within, const std::atomic<bool>& stop) {
+    std::vector<std::vector<Reached>> bySolidity(static_cast<std::size_t>(kSolidities));
+    for (const Reached& at : outermost(sides, solid, within)) {
+        sides.at(at.x, at.y) = at.side;
+        bySolidity[solid.row(at.y)[at.x]].push_back(at);
     }
+    std::size_t looked = 0;
+    for (std::size_t solidity = 0; solidity < std::size_t(kSolid); ++solidity)
+        for (std::size_t k = 0; k < bySolidity[solidity].size(); ++k) {  // it grows as it is read
+            if (++looked % kStopEvery == 0 && stop)
+                return;
+            const Reached at = bySolidity[solidity][k];
+            const int from = solid.row(at.y)[at.x];
+            const auto step = [&](int x, int y) {
+                std::uint8_t& side = sides.at(x, y);
+                const int to = solid.row(y)[x];
+                if (!unreached(side) || to >= kSolid)
+                    return;
+                const int level = to > from ? 0 : std::min(at.level + 1, kLevelSteps + 1);
+                if (side == kShape && (to < from || level > kLevelSteps))
+                    return;
+                side = at.side;
+                bySolidity[std::max(solidity, std::size_t(to))].push_back(
+                    {std::uint16_t(x), std::uint16_t(y), at.side, std::uint8_t(level)});
+            };
+            if (at.y > within.top())
+                step(at.x, at.y - 1);
+            if (at.x > within.left())
+                step(at.x - 1, at.y);
+            if (at.x < within.right())
+                step(at.x + 1, at.y);
+            if (at.y < within.bottom())
+                step(at.x, at.y + 1);
+        }
+}
+
+// The clicked area's side of the lines as a mask.
+void keepClicked(Mask& sides) {
+    forRows(sides.height, [&](int first, int end) {
+        for (std::size_t i = sides.index(0, first); i < sides.index(0, end); ++i)
+            sides.v[i] = sides.v[i] == kClicked ? 1 : 0;
+    });
 }
 
 // Anti-Aliasing: a pixel just outside the area is covered by the share of its 3 × 3 neighbourhood inside, weighted 1-2-1 each
@@ -406,27 +447,59 @@ SelectionMask toSelection(const Mask& region, bool antialias) {
     return mask;
 }
 
-Mask findArea(const Grid<Pixel>& px, const QPoint& seed, const WandOptions& o) {
-    bool everyPixel = false;
-    Mask allowed = joinable(px, seed, o, everyPixel);
-    if (o.mode == WandMode::AllSimilar)
-        return allowed;
-    // Where every pixel may join, the flood would reach them all.
-    Mask region = o.gapTolerance > 0 ? fillClosingGaps(allowed, seed, o.gapTolerance, o.eightConnected)
-                  : everyPixel       ? std::move(allowed)
-                                     : floodFrom(allowed, seed, o.eightConnected);
-    if (o.mode == WandMode::EnclosedTransparent)
-        reachUnderLines(region, px, o.transparencyRange);
-    return region;
+// Whose each pixel is between the lines, with the gaps in them closed or not. The canvas's edge is no line: a gap beside it stays open.
+Mask partedAt(const Search& search, const QPoint& seed, const WandOptions& o, const std::atomic<bool>& stop) {
+    if (o.eightConnected && o.gapTolerance <= 0) {
+        const Mask region = floodFrom(openPixels(search), seed);
+        return sidesOf(search, [&](std::size_t i) { return region.v[i] != 0; });
+    }
+    if (o.gapTolerance <= 0) {
+        Mask sides(search.away.width(), search.away.height(), Unset{});
+        wand_areas::joinedTo(search.away, search.limit, search.index(seed), sides.v.data());
+        return sides;
+    }
+    const auto areas = wand_areas::partAreas(search.away, o.gapTolerance, search.limit, stop);
+    if (!areas)
+        return Mask(search.away.width(), search.away.height());
+    const std::vector<std::uint8_t> clicked = wand_areas::withItsPockets(*areas, areas->area[search.index(seed)]);
+    return sidesOf(search, [&](std::size_t i) { return areas->area[i] >= 0 && clicked[std::size_t(areas->area[i])]; });
 }
 
+Mask findArea(const Search& search, const QPoint& seed, const WandOptions& o, const std::atomic<bool>& stop) {
+    // Where every pixel may join, the search would reach them all.
+    if (o.mode == WandMode::AllSimilar || search.everyPixel)
+        return openPixels(search);
+    if (!search.open(search.index(seed)))  // a click on a line
+        return Mask(search.away.width(), search.away.height());
+    Mask sides = partedAt(search, seed, o, stop);
+    if (o.mode == WandMode::EnclosedTransparent && !stop) {
+        // What the clicked area can reach, and all that could reach it first.
+        const QRect within = boundsOf(sides.width, sides.height, [&](int x, int y) { return sides.at(x, y) == kClicked; })
+                                 .adjusted(-kWidestLine, -kWidestLine, kWidestLine, kWidestLine) &
+                             QRect(0, 0, sides.width, sides.height);
+        markShapes(sides, search, within);
+        reachUnderLines(sides, search.away, within, stop);
+    }
+    keepClicked(sides);
+    return sides;
+}
 }
 
 SelectionMask magicWand(const TiledImage& source, const QPoint& seed, const WandOptions& options) {
-    if (!source.rect().contains(seed))
-        return SelectionMask(source.size());
-    const Grid<Pixel> px = readPixels(source);
-    return toSelection(findArea(px, seed, options), options.antialias);
+    const std::atomic<bool> never = false;
+    return *magicWand(source, seed, options, never);
 }
 
+std::optional<SelectionMask> magicWand(const TiledImage& source, const QPoint& seed, const WandOptions& options,
+                                       const std::atomic<bool>& stop) {
+    if (!source.rect().contains(seed))
+        return SelectionMask(source.size());
+    const Search search = measured(readPixels(source), seed, options);
+    if (stop)
+        return std::nullopt;
+    const Mask area = findArea(search, seed, options, stop);
+    if (stop)
+        return std::nullopt;
+    return toSelection(area, options.antialias);
+}
 }

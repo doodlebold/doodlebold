@@ -34,7 +34,9 @@ struct AnimationFrame {
     // fits. It has no layers of its own: `layers` stays null, `current` none. 0: an ordinary frame.
     int composite = 0;
 
-    static constexpr int kMaxHold = 999;  // a hold set by hand; a Hold Always frame's may be longer
+    // A hold set by hand. A Hold Always frame's may be longer, and so may the plain hold it leaves when it stops being one: up to
+    // file_limits::kMaxTrackBeats for the whole track.
+    static constexpr int kMaxHold = 999;
     // Beats a block may play and a composite may last: 10 minutes at 24 frames a second, far past a loop's use, and small enough
     // that the longest track a file holds (file_limits::kMaxFrames of them) still counts its beats in an int.
     static constexpr int kMaxBlockBeats = 14400;

@@ -1,4 +1,5 @@
 #include "IoTestSupport.h"
+#include "ExportTestSupport.h"
 #include "FfmpegTestSupport.h"
 
 #include "core/document/Document.h"
@@ -315,6 +316,24 @@ TEST(TimelapseExport, ACancelledExportLeavesNoFile) {
     EXPECT_TRUE(result.cancelled);
     EXPECT_FALSE(result.ok);
     EXPECT_FALSE(QFileInfo::exists(settings.output));
+}
+
+TEST(TimelapseExport, CancelKeepsTheOldFile) {
+    const auto& ffmpeg = test::systemFfmpeg();
+    if (!ffmpeg)
+        GTEST_SKIP() << "no FFmpeg on this machine";
+    const test::OldFile old(QStringLiteral("old.mp4"));
+    Document doc(QSize(64, 64), Qt::white);
+    doc.startRecording();
+    paintLine(doc, 20, Qt::red, 5, 50, 8);
+    const Timelapse recording = *doc.timelapse();
+    EncodeSettings settings;
+    settings.output = old.path();
+    const auto result =
+        exportTimelapse(*ffmpeg, recording, planTimelapse(recording, {}), settings, {}, [](int done, int) { return done < 10; });
+    EXPECT_TRUE(result.cancelled);
+    EXPECT_TRUE(old.untouched());
+    EXPECT_TRUE(old.alone());
 }
 
 TEST(TimelapsePath, UndoneStepsAreLeftOutWithTheirUndo) {

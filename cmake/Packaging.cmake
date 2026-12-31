@@ -1,5 +1,5 @@
 # Linux: an RPM for Fedora (the fedora-rpm preset, CPack's RPM generator). Windows: a ZIP of the installed files, which the install
-# step fills with Qt's DLLs and plugins (src/CMakeLists.txt): the windows-zip and windows-mingw-zip presets.
+# step fills with Qt's DLLs and plugins (src/CMakeLists.txt): the windows-zip preset.
 set(CPACK_PACKAGE_NAME doodlebold)
 set(CPACK_PACKAGE_VENDOR "doodlebold")
 set(CPACK_PACKAGE_CONTACT "doodlebold")

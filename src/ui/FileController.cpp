@@ -7,6 +7,7 @@
 #include "core/document/Document.h"
 #include "core/io/DoodleFormat.h"
 #include "core/io/FileIo.h"
+#include "core/io/FilePath.h"
 #include "core/io/FormatRegistry.h"
 #include "core/io/ImageConvert.h"
 #include "ui/CanvasView.h"
@@ -45,21 +46,6 @@ const QString kPresetsKey = QStringLiteral("files/canvasPresets");
 QJsonDocument readJson(const QSettings& s, const QString& key) {
     return QJsonDocument::fromJson(s.value(key).toString().toUtf8());
 }
-
-QString canonical(const QString& path) {
-    const QString c = QFileInfo(path).canonicalFilePath();
-    return c.isEmpty() ? QFileInfo(path).absoluteFilePath() : c;
-}
-
-// Whether two canonical paths are one file's. On Windows they keep the letter case they were typed in, which it doesn't tell apart.
-bool sameFile(const QString& a, const QString& b) {
-#ifdef Q_OS_WIN
-    return a.compare(b, Qt::CaseInsensitive) == 0;
-#else
-    return a == b;
-#endif
-}
-
 }
 
 FileController::FileController(DocumentTabs* tabs, const FormatRegistry& registry, QWidget* dialogParent, QObject* parent)
@@ -264,11 +250,12 @@ void FileController::open() {
         openFile(path);
 }
 
-bool FileController::openFile(const QString& path) {
-    const QString where = canonical(path);
+bool FileController::openFile(const QString& given) {
+    const QString path = io::longPath(given);  // a short name's ".DOO" would open it as a canvas with no file
+    const QString where = io::canonicalPath(path);
     for (int i = 0; i < m_tabs->count(); ++i)
-        if (const CanvasView* v = m_tabs->canvasAt(i);
-            v && v->document() && !v->document()->filePath().isEmpty() && sameFile(canonical(v->document()->filePath()), where)) {
+        if (const CanvasView* v = m_tabs->canvasAt(i); v && v->document() && !v->document()->filePath().isEmpty() &&
+                                                       io::samePath(io::canonicalPath(v->document()->filePath()), where)) {
             m_tabs->setCurrentIndex(i);
             return true;
         }
@@ -407,7 +394,7 @@ bool FileController::saveAs(Document* doc) {
     if (!waitForStroke(doc))
         return false;
     const DocumentFormat* chosen = nullptr;
-    const QString asked = askSavePath(doc, &chosen);
+    const QString asked = io::longPath(askSavePath(doc, &chosen));
     if (asked.isEmpty())
         return false;
     const auto [path, format] = resolveSaveTarget(m_registry, asked, chosen);
@@ -425,8 +412,8 @@ bool FileController::saveAs(Document* doc) {
     if (!write(doc, path, *format, options, true))
         return false;
     rememberOptions(doc, options);
-    doc->markSaved(canonical(path), !format->isLossless());
-    addRecent(canonical(path));
+    doc->markSaved(io::canonicalPath(path), !format->isLossless());
+    addRecent(io::canonicalPath(path));
     emit message(tr("Saved “%1”").arg(doc->displayName()));
     return true;
 }
@@ -436,7 +423,8 @@ bool FileController::exportAs(Document* doc, const DocumentFormat& format) {
         return false;
     const QString base = QFileInfo(doc->displayName()).completeBaseName();
     const QString dir = doc->filePath().isEmpty() ? lastDirectory() : QFileInfo(doc->filePath()).absolutePath();
-    const QString asked = askExportPath(dir + QLatin1Char('/') + base + QLatin1Char('.') + format.extensions().first(), format);
+    const QString asked =
+        io::longPath(askExportPath(dir + QLatin1Char('/') + base + QLatin1Char('.') + format.extensions().first(), format));
     if (asked.isEmpty())
         return false;
     QString path = asked;
@@ -464,7 +452,7 @@ QStringList FileController::recentFiles() const {
 void FileController::addRecent(const QString& path) {
     QSettings s = app_identity::settings();
     QStringList recent = s.value(QStringLiteral("files/recent")).toStringList();
-    recent.removeIf([&path](const QString& other) { return sameFile(other, path); });
+    recent.removeIf([&path](const QString& other) { return io::samePath(other, path); });
     recent.prepend(path);
     while (recent.size() > kMaxRecent)
         recent.removeLast();

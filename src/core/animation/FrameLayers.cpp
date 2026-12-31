@@ -1,6 +1,7 @@
 #include "core/animation/FrameLayers.h"
 
 #include "core/animation/FrameStore.h"
+#include "core/io/FileSwap.h"
 
 #include <QDebug>
 
@@ -166,6 +167,8 @@ FrameLease FrameLayers::read() const {
     FrameLease nodes;
     bool fromFile = false;
     {
+        // Before this handle's lock, never after: a save that keeps readers out takes that lock (keepIn).
+        const io::FileReading reading;
         const std::scoped_lock lock(m_mutex);
         nodes = liveNodes();
         if (!nodes) {
@@ -214,6 +217,7 @@ FrameLease FrameLayers::read() const {
 
 FrameLease FrameLayers::peek() const {
     const std::shared_ptr<FrameStore> store = m_store.lock();
+    const io::FileReading reading;  // before the lock, as in read()
     const std::scoped_lock lock(m_mutex);
     if (FrameLease nodes = liveNodes())
         return nodes;

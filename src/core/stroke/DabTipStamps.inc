@@ -256,7 +256,7 @@ void DabPainter::markEight(const Dab& dab, int x, int y, const std::vector<BandS
                            const char* cutWhole) const {
     const __m256 zero = _mm256_setzero_ps(), one = _mm256_set1_ps(1.0f);
     __m256 paint = zero, shape = zero;
-    // Plain arrays: GCC drops __m256's alignment attributes when it is a template argument, as in std::array.
+    // Plain arrays because of GCC, which built this before Clang did: it warns that std::array<__m256> drops the type's attributes.
     __m256 distances[kMostSkirtedBand];  // squared; for a stamp whole over the band, unused
     for (std::size_t j = 0; j < band.size(); ++j) {
         const std::size_t k = band[j].k, i = dab.first + k;

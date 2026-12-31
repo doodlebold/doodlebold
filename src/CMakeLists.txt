@@ -61,6 +61,8 @@ add_library(doodlebold_core STATIC
   core/effects/PluginFilter.cpp core/effects/PluginFilter.h
   core/io/DoodleFormat.cpp core/io/DoodleFormat.h
   core/io/ReplacingFile.cpp core/io/ReplacingFile.h
+  core/io/FileSwap.cpp core/io/FileSwap.h
+  core/io/FilePath.cpp core/io/FilePath.h
   core/io/ModelledTileCodec.cpp core/io/ModelledTileCodec.h
   core/io/SplitTileCodec.cpp core/io/SplitTileCodec.h
   core/io/ByteIO.h
@@ -110,6 +112,7 @@ add_library(doodlebold_core STATIC
   core/stroke/Bristles.cpp core/stroke/Bristles.h
   core/stroke/StampForm.cpp core/stroke/StampForm.h
   core/stroke/PressureCurve.cpp core/stroke/PressureCurve.h
+  core/stroke/PixelLine.cpp core/stroke/PixelLine.h
   core/stroke/StampTip.cpp core/stroke/StampTip.h
   core/stroke/DabTip.cpp core/stroke/DabTip.h
   # DabTip.cpp's parts, which it includes: listed so they show with it, not compiled on their own
@@ -124,9 +127,11 @@ add_library(doodlebold_core STATIC
   core/stroke/TimingLog.cpp core/stroke/TimingLog.h
   core/stroke/Variant.cpp core/stroke/Variant.h
   core/selection/MagicWand.cpp core/selection/MagicWand.h core/selection/WandMode.h
+  core/selection/WandAreas.cpp core/selection/WandAreas.h core/selection/PixelGrid.h
   core/selection/SelectionMask.cpp core/selection/SelectionMask.h
   core/selection/SelectionOps.cpp core/selection/SelectionOps.h
   core/selection/SelectionOutline.cpp core/selection/SelectionOutline.h
+  core/selection/WandWorker.cpp core/selection/WandWorker.h
   core/transform/Lift.cpp core/transform/Lift.h
   core/transform/Resample.cpp core/transform/Resample.h
   core/transform/Warp.cpp core/transform/Warp.h
@@ -151,6 +156,7 @@ add_library(doodlebold_core STATIC
   core/timelapse/TimelapseReplay.cpp core/timelapse/TimelapseReplay.h
   core/ffmpeg/ExternalProcess.cpp core/ffmpeg/ExternalProcess.h
   core/ffmpeg/Ffmpeg.cpp core/ffmpeg/Ffmpeg.h
+  core/ffmpeg/FfmpegOutput.cpp core/ffmpeg/FfmpegOutput.h
   core/ffmpeg/FrameEncoder.cpp core/ffmpeg/FrameEncoder.h
   core/view/MipmapChain.cpp core/view/MipmapChain.h
   core/view/ViewNavigator.cpp core/view/ViewNavigator.h
@@ -186,10 +192,11 @@ doodlebold_set_warnings(doodlebold_core)
 # x86-64 processor and can say this one isn't supported (platform::processorIsSupported). -mavx2 alone, never -march=x86-64-v3 or
 # -mfma: fused multiply-adds would move pixels (cmake/FloatingPoint.cmake).
 set_source_files_properties(core/stroke/DabTip.cpp core/stroke/StampTip.cpp core/stroke/StrokeMerge.cpp
-  PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/arch:AVX2,-mavx2>")
-# The layer styles' planes, and laying them, are long plain loops, which GCC and Clang turn into AVX2 ones only at -O3 (MSVC does at its usual level).
+  PROPERTIES COMPILE_OPTIONS -mavx2)
+# The layer styles' planes, and laying them, are long plain loops, which GCC turned into AVX2 ones only at -O3. Clang does at -O2 too,
+# and keeps -O3 as nobody has compared the two for speed. clang-cl's /O2 is -O3 already.
 set_source_files_properties(core/layers/StylePlanes.cpp core/layers/StyleRender.cpp
-  PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/arch:AVX2,-mavx2$<SEMICOLON>-O3>")
+  PROPERTIES COMPILE_OPTIONS "-mavx2$<$<NOT:$<BOOL:${MSVC}>>:$<SEMICOLON>-O3>")
 
 # doodlebold_ui: widgets. Platform-specific code lives only in platform/.
 add_library(doodlebold_ui STATIC
@@ -381,7 +388,7 @@ endif()
 if(WIN32)
   target_link_libraries(doodlebold_ui PRIVATE psapi)  # GetProcessMemoryInfo (platform/SystemUsage)
   target_link_libraries(doodlebold_ui PRIVATE dwmapi)  # the acrylic backdrop (platform/BackgroundBlur)
-  target_link_libraries(doodlebold_ui PRIVATE opengl32)  # CanvasView calls glTexImage2D itself; MinGW's Qt doesn't bring it in
+  target_link_libraries(doodlebold_ui PRIVATE opengl32)  # CanvasView calls glTexImage2D itself
 endif()
 doodlebold_set_warnings(doodlebold_ui)
 
@@ -402,15 +409,16 @@ if(MSVC)
   set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION ${CMAKE_INSTALL_BINDIR})
   include(InstallRequiredSystemLibraries)
   # Qt's DLLs and plugins beside the exe, as windeployqt puts them (the windows-zip preset packs the result).
-  qt_generate_deploy_app_script(TARGET doodlebold OUTPUT_SCRIPT qt_deploy NO_TRANSLATIONS)
+  # FFmpeg and Direct3D's shader compilers stay out: sound plays through QAudioSink, which is in Qt Multimedia itself and not in its
+  # FFmpeg plugin, and the canvas is drawn with OpenGL. Before Qt 6.7 the script takes no options for windeployqt, and they go in.
+  set(deploy_options)
+  if(Qt6_VERSION VERSION_GREATER_EQUAL 6.7)
+    set(deploy_options DEPLOY_TOOL_OPTIONS --exclude-plugins ffmpegmediaplugin --no-system-d3d-compiler --no-system-dxc-compiler)
+  endif()
+  qt_generate_deploy_app_script(TARGET doodlebold OUTPUT_SCRIPT qt_deploy NO_TRANSLATIONS ${deploy_options})
   install(SCRIPT ${qt_deploy})
   # libjpeg-turbo's DLL too: Qt's deploy script copies only Qt's, and vcpkg copies it only into the build folder.
   install(FILES "$<TARGET_FILE_DIR:doodlebold>/jpeg62.dll" DESTINATION ${CMAKE_INSTALL_BINDIR})
-elseif(MINGW)
-  # MinGW has no windeployqt: cmake/MinGWDeploy.cmake copies Qt's plugins and every DLL the exe and they need from the sysroot.
-  set(DOODLEBOLD_MINGW_ROOT "" CACHE PATH "The MinGW sysroot whose bin/ and lib/qt6/plugins/ hold what the zip ships")
-  install(CODE "set(DOODLEBOLD_EXE \"$<TARGET_FILE:doodlebold>\")\nset(DOODLEBOLD_MINGW_ROOT \"${DOODLEBOLD_MINGW_ROOT}\")\nset(DOODLEBOLD_OBJDUMP \"${CMAKE_OBJDUMP}\")")
-  install(SCRIPT ${CMAKE_SOURCE_DIR}/cmake/MinGWDeploy.cmake)
 endif()
 if(UNIX AND NOT APPLE)
   install(FILES ${CMAKE_SOURCE_DIR}/resources/doodlebold.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
@@ -430,6 +438,8 @@ install(FILES ${CMAKE_SOURCE_DIR}/third_party/core-math/LICENSE DESTINATION ${CM
 install(FILES ${CMAKE_SOURCE_DIR}/third_party/LGPL-3.0.txt ${CMAKE_SOURCE_DIR}/third_party/GPL-3.0.txt
               ${CMAKE_SOURCE_DIR}/third_party/LGPL-2.1.txt ${CMAKE_SOURCE_DIR}/THIRD-PARTY-NOTICES.txt
         DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/doodlebold)
+# ... and the licence of the software OpenGL that comes with Qt in the Windows zip.
+install(FILES ${CMAKE_SOURCE_DIR}/third_party/Mesa-llvmpipe-LICENSE.txt DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/doodlebold)
 
 # The process a format plugin runs in (src/plugin_host, io::PluginHost), next to the program. It links nothing of Doodlebold's and,
 # statically, no runtime: it is started where it may read only itself and the plugin.
@@ -443,8 +453,6 @@ if(WIN32)
 endif()
 if(MSVC)
   set_property(TARGET doodlebold-plugin-host PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-elseif(WIN32)
-  target_link_options(doodlebold-plugin-host PRIVATE -static)
 else()
   target_link_libraries(doodlebold-plugin-host PRIVATE ${CMAKE_DL_LIBS})
 endif()

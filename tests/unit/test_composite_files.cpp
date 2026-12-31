@@ -22,6 +22,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <numeric>
 #include <thread>
 
 // Canvases with composites in .doodle files (DoodleFormat::kCompositesVersion): what is saved comes back, a canvas with none is
@@ -252,6 +253,21 @@ const std::vector<Kind>& kinds() {
              ASSERT_TRUE(d.makeComposite(cells).ok());
              (void)d.goToCell(0, d.animation().tracks[0].frameCount() - 1);
              ASSERT_TRUE(d.setHoldAlways(d.animation().tracks[0].frameCount() - 1, true).ok());
+         }},
+        {"held past the longest block",
+         [](Document& d) {
+             drawFrames(d, 3, 7);
+             ASSERT_TRUE(d.makeComposite(cellsOf(0, {0, 1, 2})).ok());
+             ASSERT_TRUE(d.addTrack().ok());
+             constexpr int kLongHolds = AnimationFrame::kMaxBlockBeats / AnimationFrame::kMaxHold + 1;
+             ASSERT_TRUE(d.addFrames(kLongHolds).ok());
+             std::vector<int> frames(kLongHolds);
+             std::iota(frames.begin(), frames.end(), 0);
+             ASSERT_TRUE(d.setFramesHold(frames, AnimationFrame::kMaxHold).ok());
+             ASSERT_TRUE(d.goToCell(0, 0).ok());
+             ASSERT_TRUE(d.setHoldAlways(0, true).ok());
+             ASSERT_TRUE(d.setHoldAlways(0, false).ok());
+             ASSERT_GT(d.animation().tracks[0].frames[0].hold, AnimationFrame::kMaxBlockBeats);
          }},
         {"folders and masks inside",
          [](Document& d) {
@@ -874,6 +890,21 @@ TEST(CompositeFiles, OddValuesNeverHarm) {
             ASSERT_FALSE(::testing::Test::HasFailure());
         }
     EXPECT_GT(opened, 0);
+}
+
+// A track names its layers by id. A number no id can hold is no layer's: turned into an id all the same, one past the range came
+// round to another layer's.
+TEST(CompositeFiles, TrackLayerIdsMustBeIds) {
+    const QByteArray file = saved(canvasOf(kinds()[0])->content());
+    const QJsonArray tracks = manifestOf(file)["animation"].toObject()["tracks"].toArray();
+    const auto shown = std::ranges::find_if(tracks, [](const QJsonValue& t) { return !t.toObject()["layers"].toArray().isEmpty(); });
+    ASSERT_NE(shown, tracks.end());
+    const Path at = {"animation", "tracks", static_cast<int>(shown - tracks.begin()), "layers", 0};
+    const double id = shown->toObject()["layers"].toArray()[0].toDouble();
+    ASSERT_TRUE(parse(with(file, at, id)).ok());
+    constexpr double kIdsRange = 4294967296.0;  // 2^32: ids are 32-bit
+    for (const double none : {id + kIdsRange, id - kIdsRange, id + 0.5, -1.0, 0.0, 1e300})
+        expectCorrupt(with(file, at, none), "(track layers)", qPrintable(QString::number(none)));
 }
 
 // ---- Saving ----

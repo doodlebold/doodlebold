@@ -102,18 +102,9 @@ std::atomic<bool>& writing() {
 
 QByteArray makeHeader() {
     const links::SystemFacts facts = links::systemFacts();
-#if defined(__clang__)
-    const QByteArray compiler = "Clang " __clang_version__;
-#elif defined(__GNUC__)
-    const QByteArray compiler = "GCC " __VERSION__;
-#elif defined(_MSC_VER)
-    const QByteArray compiler = "MSVC " + QByteArray::number(_MSC_FULL_VER);
-#else
-    const QByteArray compiler = "an unknown compiler";
-#endif
     QByteArray text = "Doodlebold crash report\n";
     text += "Version: " + facts.version.toUtf8() + "\n";
-    text += "Built with: " + compiler + ", Qt " QT_VERSION_STR "\n";
+    text += "Built with: Clang " __clang_version__ ", Qt " QT_VERSION_STR "\n";
     text += "System: " + facts.system.toUtf8() + ", " + QSysInfo::kernelVersion().toUtf8() + ", " +
             QSysInfo::currentCpuArchitecture().toUtf8() + "\n";
     text += "Pen tablet: " + (facts.tablet.isEmpty() ? QByteArray("none seen yet") : facts.tablet.toUtf8()) + "\n";
@@ -244,6 +235,9 @@ LONG WINAPI onUnhandledException(EXCEPTION_POINTERS* info) {
 
 // The heap's check ends the program without reaching the unhandled-exception filter, so it's caught as it's raised. Nothing
 // handles heap corruption, so this never reports a crash that wasn't one.
+// AddressSanitizer's own handler maps the memory it keeps its records in as that is first touched, and comes after this one, which
+// must then touch none of it.
+__attribute__((no_sanitize("address")))
 LONG WINAPI onHeapCorruption(EXCEPTION_POINTERS* info) {
     if (info->ExceptionRecord->ExceptionCode == kHeapCorruption)
         writeReport(nameOf(kHeapCorruption), info->ExceptionRecord, *info->ContextRecord);
@@ -471,9 +465,7 @@ QString lastReport() {
 }
 
 // UndefinedBehaviorSanitizer would end the program at the bad write with an exit code, not with the crash this is for.
-#ifdef __GNUC__
 __attribute__((no_sanitize("undefined")))
-#endif
 void crashForTest() {
     static volatile std::uintptr_t nowhere = 0;
     *reinterpret_cast<volatile int*>(nowhere) = 1;

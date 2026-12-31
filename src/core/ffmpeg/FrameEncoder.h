@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/ffmpeg/Ffmpeg.h"
+#include "core/ffmpeg/FfmpegOutput.h"
 #include "core/util/Result.h"
 
 #include <QImage>
@@ -9,6 +10,7 @@
 #include <QStringList>
 
 #include <memory>
+#include <optional>
 
 class QProcess;
 
@@ -68,6 +70,9 @@ public:
 
 private:
     FfmpegTools m_tools;
+    // The video as it is written, in the place of the settings' output only once finish() has it whole. Before the process, so that it
+    // outlives it: it is removed once FFmpeg has ended.
+    std::optional<FfmpegOutput> m_output;
     std::unique_ptr<QProcess> m_process;
     EncodeSettings m_settings;
     QString m_error;

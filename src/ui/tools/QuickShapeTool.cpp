@@ -18,14 +18,36 @@ bool QuickShapeTool::takes(const QPointF& doc) const {
     return m_edit.hitTest(doc, host().docPerPixel()).grip != QuickShapeEdit::Grip::None;
 }
 
+void QuickShapeTool::beginHold(const QPointF& doc, const QPointF& widget) {
+    m_viewShift = {};
+    m_edit.beginHold(heldAt(doc, widget));
+}
+
+void QuickShapeTool::holdTo(const QPointF& doc, const QPointF& widget) {
+    m_edit.holdTo(heldAt(doc, widget));
+}
+
+QPointF QuickShapeTool::heldAt(const QPointF& doc, const QPointF& widget) {
+    m_pointer = doc;
+    m_pointerInWidget = widget;
+    return doc + m_viewShift;
+}
+
+void QuickShapeTool::followView(const QTransform& widgetToDoc) {
+    const QPointF now = widgetToDoc.map(m_pointerInWidget);
+    m_viewShift += m_pointer - now;
+    m_pointer = now;
+}
+
 void QuickShapeTool::press(const ToolPointer& p) {
-    m_edit.beginDrag(m_edit.hitTest(p.doc, host().docPerPixel()), p.doc);
+    m_viewShift = {};
+    m_edit.beginDrag(m_edit.hitTest(p.doc, host().docPerPixel()), heldAt(p.doc, p.widget));
 }
 
 void QuickShapeTool::move(const ToolPointer& p) {
     if (!m_edit.isDragging())
         return;
-    m_edit.dragTo(p.doc, p.modifiers & Qt::ShiftModifier);
+    m_edit.dragTo(heldAt(p.doc, p.widget), p.modifiers & Qt::ShiftModifier);
     m_changed();
 }
 

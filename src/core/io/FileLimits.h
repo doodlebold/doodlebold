@@ -33,6 +33,11 @@ inline constexpr int kMaxLayers = 30000;
 // them, which is read before any pixel.
 inline constexpr int kMaxFrames = 100000;
 
+// Beats a track may last: kMaxFrames of the longest blocks (AnimationFrame::kMaxBlockBeats), which is what a file could always say.
+// It bounds what the holds past AnimationFrame::kMaxHold add up to, copied over and over, so a track's beats still count in an int
+// (which ends at about 2,147 million). 694 days at 24 a second.
+inline constexpr int kMaxTrackBeats = 1'440'000'000;
+
 // Composites in a .doodle: far past what an animation uses, and a bound on their list.
 inline constexpr int kMaxComposites = 1000;
 

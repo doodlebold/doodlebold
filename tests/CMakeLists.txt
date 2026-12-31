@@ -7,12 +7,16 @@ include(GoogleTest)
 option(DOODLEBOLD_BUILD_BENCHES "Build the benches and hand-run probes, and their speed-budget tests" OFF)
 
 # Test code compiles at -O1 without debug info, about half the time; the code under test keeps its own flags.
-add_compile_options("$<$<AND:$<CONFIG:RelWithDebInfo>,$<CXX_COMPILER_ID:GNU,Clang>>:-O1;-g0>")
+add_compile_options("$<$<AND:$<CONFIG:RelWithDebInfo>,$<CXX_COMPILER_ID:Clang>>:-O1>")
+if(NOT MSVC)  # clang-cl, which is Clang and MSVC both, knows no -g0
+  add_compile_options("$<$<AND:$<CONFIG:RelWithDebInfo>,$<CXX_COMPILER_ID:Clang>>:-g0>")
+endif()
 
 add_executable(doodlebold_unit_tests
   unit/test_stroke_painter.cpp
   unit/test_brush_settings.cpp
   unit/test_clone_stamp.cpp
+  unit/test_pixel_line.cpp
   unit/test_quick_shape.cpp
   unit/test_maths.cpp
   unit/test_stroke_smoother.cpp
@@ -61,6 +65,7 @@ add_executable(doodlebold_unit_tests
   unit/test_canvas_idle.cpp
   unit/test_selection.cpp
   unit/test_area_fill.cpp
+  unit/test_magic_wand.cpp
   unit/test_document_selection.cpp
   unit/test_selection_painting.cpp
   unit/test_selection_undo.cpp
@@ -77,6 +82,9 @@ add_executable(doodlebold_unit_tests
   unit/test_split_tile_codec.cpp
   unit/test_modelled_tile_codec.cpp
   unit/test_safe_save.cpp
+  unit/test_file_swap.cpp
+  unit/test_file_path.cpp
+  unit/ShortName.h
   unit/test_file_limits.cpp
   unit/test_animation.cpp
   unit/test_frame_commands.cpp
@@ -149,7 +157,7 @@ foreach(variant CRASH HANG HANG_ON_LOAD BABBLE PRY)
   list(APPEND test_plugin_targets test_plugin_${folder})
 endforeach()
 # Filter plugins, each in a folder of its own: tests/plugins/filter_plugin.c.
-foreach(variant FILTERS HANG BAD_FILTERS LATER_SIZE)
+foreach(variant FILTERS HANG BAD_FILTERS SUFFIXES LATER_SIZE)
   string(TOLOWER ${variant} folder)
   doodlebold_add_format_plugin(test_plugin_filter_${folder} OUTPUT_DIRECTORY "${test_plugins}/filter_${folder}" SOURCES plugins/filter_plugin.c)
   target_compile_definitions(test_plugin_filter_${folder} PRIVATE ${variant})
@@ -170,7 +178,7 @@ doodlebold_add_format_plugin(test_plugin_old_layer_dump OUTPUT_DIRECTORY "${test
 target_include_directories(test_plugin_old_layer_dump BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/plugins/header-before-text)
 list(APPEND test_plugin_targets test_plugin_old_layer_dump)
 # The examples as the program's plugins folder has them, each alone in a folder, so a test of one loads only it.
-foreach(example farbfeld sepia)
+foreach(example farbfeld sepia warble)
   doodlebold_add_format_plugin(test_plugin_example_${example} OUTPUT_DIRECTORY "${test_plugins}/example_${example}"
                                SOURCES ${CMAKE_SOURCE_DIR}/plugins/examples/${example}/${example}.c)
   set_target_properties(test_plugin_example_${example} PROPERTIES OUTPUT_NAME ${example})
@@ -229,7 +237,7 @@ gtest_discover_tests(doodlebold_modelled_codec_tests DISCOVERY_MODE PRE_TEST TES
 # UI tests: need QApplication (offscreen platform), so they live in their own executable.
 add_executable(doodlebold_ui_tests ui/test_document_tabs.cpp ui/test_color_panel.cpp ui/test_text_layers.cpp ui/test_platform.cpp ui/test_theme.cpp ui/test_value_bar.cpp ui/test_glass_popups.cpp ui/test_dialog_glass.cpp ui/test_brush_resource_rows.cpp ui/test_timelapse_ui.cpp ui/test_timeline_ui.cpp ui/test_composites_ui.cpp ui/test_frames_menu.cpp ui/test_layer_panel.cpp ui/test_layer_styles_ui.cpp
                                ui/test_canvas_background_stroke.cpp ui/test_navigator_panel.cpp ui/test_tool_panel.cpp ui/test_selection_tools.cpp ui/test_selection_menus.cpp ui/test_file_ui.cpp ui/test_menus.cpp ui/test_options.cpp ui/test_memory_notice.cpp ui/test_update_notice.cpp ui/test_quick_bar.cpp ui/test_window_margins.cpp ui/test_panel_divider.cpp ui/test_panel_layout.cpp ui/test_button_tips.cpp ui/test_about.cpp ui/test_crash_report.cpp ui/test_toast.cpp ui/test_held_keys.cpp ui/test_quick_shapes.cpp ui/test_shift_line.cpp ui/test_effects_ui.cpp ui/test_recovery.cpp
-                               ui/test_resources_page.cpp ui/test_bucket_and_keys.cpp ui/test_tool_tips.cpp ui/test_canvas_display.cpp ui/test_canvas_on_gl.cpp ui/CanvasFrames.h ui/test_canvas_size_dialogs.cpp ui/test_small_display.cpp ui/test_ui_size.cpp ui/test_screen_fit.cpp ui/test_gif_ui.cpp ui/test_dialog_wheel.cpp ui/test_detected_tablet.cpp ui/test_floating_textures.cpp
+                               ui/test_resources_page.cpp ui/test_bucket_and_keys.cpp ui/test_tool_tips.cpp ui/test_canvas_display.cpp ui/test_canvas_on_gl.cpp ui/CanvasFrames.h ui/test_canvas_size_dialogs.cpp ui/test_small_display.cpp ui/test_ui_size.cpp ui/test_screen_fit.cpp ui/test_gif_ui.cpp ui/test_silent_sound.cpp ui/test_dialog_wheel.cpp ui/test_detected_tablet.cpp ui/test_floating_textures.cpp
                                ui/ScreenshotSupport.h ui/CrashStack.h ui/CrashStack.cpp
                                ${CMAKE_SOURCE_DIR}/resources/doodlebold.qrc)  # icons and theme, as in the app
 target_link_libraries(doodlebold_ui_tests PRIVATE doodlebold_ui GTest::gtest $<$<PLATFORM_ID:Windows>:dbghelp>)
@@ -353,7 +361,7 @@ if(DOODLEBOLD_BUILD_BENCHES)
   target_link_libraries(doodlebold_lossless_tile_bench PRIVATE doodlebold_core)
   doodlebold_set_warnings(doodlebold_lossless_tile_bench)
   # The packings it times are the code under test: built as the library is (-O2), not as test code (-O1, above).
-  target_compile_options(doodlebold_lossless_tile_bench PRIVATE "$<$<AND:$<CONFIG:RelWithDebInfo>,$<CXX_COMPILER_ID:GNU,Clang>>:-O2>")
+  target_compile_options(doodlebold_lossless_tile_bench PRIVATE "$<$<AND:$<CONFIG:RelWithDebInfo>,$<CXX_COMPILER_ID:Clang>>:-O2>")
 
   add_executable(doodlebold_tile_size_bench unit/tile_size_bench.cpp)
   target_link_libraries(doodlebold_tile_size_bench PRIVATE doodlebold_core)
@@ -392,10 +400,8 @@ add_executable(doodlebold_brush_pixels unit/brush_pixels.cpp)
 target_link_libraries(doodlebold_brush_pixels PRIVATE doodlebold_core)
 target_compile_definitions(doodlebold_brush_pixels PRIVATE DOODLEBOLD_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 doodlebold_set_warnings(doodlebold_brush_pixels)
-# checksums.txt serves every platform; one that still paints differently can name its own (unit/brush_pixels.cpp).
-set(DOODLEBOLD_BRUSH_PIXELS_CHECKSUMS "checksums.txt" CACHE STRING "The checksum file in tests/fixtures/brush-pixels to compare with")
 set(brush_pixels_check doodlebold_brush_pixels --check ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/brush-pixels
-    --checksums ${DOODLEBOLD_BRUSH_PIXELS_CHECKSUMS} --out ${CMAKE_CURRENT_BINARY_DIR}/brush-pixels-differences)
+    --out ${CMAKE_CURRENT_BINARY_DIR}/brush-pixels-differences)
 set(brush_pixels_parts grid/pencil- grid/brush- grid/watercolor- grid/marker- grid/eraser- grid/blur- grid/smudge- grid/pixelart-
     grid/clone- forms/ stabilizer/ background/ recorded/ backlog/ settings/ bristles/)
 # A case that no part takes would never be painted.

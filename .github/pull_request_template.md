@@ -27,7 +27,7 @@
 - [ ] UI tests (`doodlebold_ui_tests`, offscreen, at 100 % and 150 % UI size)
 - [ ] Brush pixels identical (`ctest -L brush-pixels-all`), or the change agreed with a picture
 - [ ] Thread or address sanitizer (`linux-thread-sanitizer`, `linux-address-sanitizer`), for threads, memory, file reading or plugins
-- [ ] Windows (`windows-msvc`)
+- [ ] Windows (`windows-clang`)
 - [ ] By hand in a build
 
 **Test environment / steps to reproduce:**

@@ -2,6 +2,7 @@
 
 #include "core/document/LayerOps.h"
 #include "core/paint/StrokeMemory.h"
+#include "core/stroke/PixelLine.h"
 #include "core/stroke/TimingLog.h"
 
 #include <QCoreApplication>
@@ -18,14 +19,17 @@ constexpr std::int64_t kGiveBackFrom = std::int64_t(1) << 30;
 
 // The Pencil's line narrows to a point where the pen lifted as its pressure falls to 0, and every
 // other tool the engine paints ends the same way, its pressure easing out through the smoothing. The Marker's
-// pressure also falls a little slower than it rises. The Pixel Art Pen's width, with its size pressure on, steps in whole pixels at
-// the pen's own pressure (StampTip::wholePixels), with no taper at either end.
+// pressure also falls a little slower than it rises. The Pixel Pen's line starts on the pixel where the pen came down, and its dot is as
+// wide as the pen pressed.
 StrokeSmoother::Ends strokeEndsFor(const BrushSettings& settings) {
     if (!RebuiltStroke::canPaint(settings))
         return {};
-    if (settings.tool == ToolType::PixelArtPen && settings.pressureSize)
-        return {false, true};
-    return {true};
+    StrokeSmoother::Ends ends{.liftAtZero = true};
+    if (settings.tool == ToolType::PixelArtPen) {
+        ends.dotReach = kDotReach;
+        ends.startsLight = true;
+    }
+    return ends;
 }
 
 }
@@ -202,6 +206,10 @@ StrokePlace StrokeController::placeOf(const TiledImage& layer) const {
 void StrokeController::showAlong(const std::vector<InputSample>& path, int level) {
     if (!isActive())
         return;
+    if (m_settings.tool == ToolType::PixelArtPen) {
+        showPainted(path);
+        return;
+    }
     const int texel = StrokeRibbon::texelFor(m_settings, level);
     if (m_ribbon) {
         takeShownOff();
@@ -218,6 +226,14 @@ void StrokeController::showAlong(const std::vector<InputSample>& path, int level
         m_target->setTile(coord.x, coord.y, tile);
         report(coord.pixelRect());
     }
+    m_shownAlong = true;
+    m_doc->holdStrokeFrames(true);
+}
+
+// The Pixel Pen paints the path itself: every pixel of its line counts, so a look bent along the path would show others than the pen
+// leaves, and its hard tips are quick to lay.
+void StrokeController::showPainted(const std::vector<InputSample>& path) {
+    repaintAlong(path);
     m_shownAlong = true;
     m_doc->holdStrokeFrames(true);
 }

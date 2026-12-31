@@ -645,6 +645,7 @@ TEST_F(EffectsUiTest, FramesRefuseTheMask) {
 // OK on a large layer (the whole 2000 × 1500 canvas): the click returns at once, the window keeps handling events while the blur is worked out, the dialog
 // shows how far it is, and the result is one undo step.
 TEST_F(EffectsUiTest, LargeLayerDoesNotBlock) {
+    doc()->paintTarget(layer()).value()->fill(QRect(1000, 0, 10, 1500), Qt::white);  // a blur of one flat colour changes nothing
     trigger("effects.motionBlur");
     dialog()->previewBox()->setChecked(false);
     dialog()->setValue(1, 200);  // every pixel the mean of 201 along a line: seconds of work on the whole canvas

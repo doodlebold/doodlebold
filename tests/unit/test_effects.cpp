@@ -12,6 +12,7 @@
 #include <numbers>
 #include <optional>
 #include <set>
+#include <string>
 #include <thread>
 
 #include <gtest/gtest.h>
@@ -338,7 +339,8 @@ SelectionMask streakSelection() {
     return m;
 }
 
-// FNV-1a over the stored tiles, in order of their place, and every channel of each.
+// FNV-1a over the stored tiles, in order of their place, and every channel of each pixel on the canvas. What lies off the canvas
+// isn't the effect's: OffCanvasPaintStays checks it.
 std::uint64_t checksum(const TiledImage& image) {
     std::vector<std::pair<TileCoord, const Tile*>> tiles;
     for (const auto& [c, t] : image.tiles())
@@ -350,8 +352,11 @@ std::uint64_t checksum(const TiledImage& image) {
     for (const auto& [c, t] : tiles) {
         add(std::uint64_t(std::uint32_t(c.x)));
         add(std::uint64_t(std::uint32_t(c.y)));
-        for (const Channel v : t->px)
-            add(v);
+        const QRect on = c.pixelRect() & image.rect();
+        for (int y = on.top(); y <= on.bottom(); ++y)
+            for (int x = on.left(); x <= on.right(); ++x)
+                for (const Channel v : image.pixel(x, y))
+                    add(v);
     }
     return h;
 }
@@ -372,12 +377,12 @@ TEST(EffectRender, MotionBlurMatchesChecksums) {
     EffectSource s;
     s.pixels = streakGround();
     s.canvas = kStreakCanvas;
-    EXPECT_EQ(motionChecksum(s, {0, 33, -90, 135, 180}, {1, 7, 50, 200}), 0xe6fbac3e3b4ff117ull);
+    EXPECT_EQ(motionChecksum(s, {0, 33, -90, 135, 180}, {1, 7, 50, 200}), 0xd289206265cef91bull);
     s.selection = streakSelection();
-    EXPECT_EQ(motionChecksum(s, {33, -90}, {7, 200}), 0xd9919dd3800a391dull) << "with a selection";
+    EXPECT_EQ(motionChecksum(s, {33, -90}, {7, 200}), 0x43416a204ed2ca21ull) << "with a selection";
     s.selection.reset();
     s.keepAlpha = true;
-    EXPECT_EQ(motionChecksum(s, {135}, {50, 200}), 0x7bb89f1b33c8b699ull) << "with Preserve Opacity";
+    EXPECT_EQ(motionChecksum(s, {135}, {50, 200}), 0x90df12eb3531fb4bull) << "with Preserve Opacity";
 }
 
 TEST(EffectRender, RadialBlurStreaksTowardsTheCentre) {
@@ -566,6 +571,73 @@ TEST(ChromaticAberration, ChannelsKeepCoverage) {
     EXPECT_EQ(alpha(out, 200, 130), 0) << "nothing above: the shift is sideways";
 }
 
+namespace {
+
+// 44 px past its last whole tile across and 8 px past it down, so its edge tiles reach 20 px and 56 px off the canvas.
+constexpr QSize kUnevenCanvas(300, 200);
+const QRect kUnevenTiles(0, 0, 320, 256);  // every pixel of the tiles that canvas takes
+
+// Every built-in effect that reads its neighbours, in each of the ways it works.
+std::vector<EffectSettings> reachingEffects() {
+    const QPointF middle(150, 100);
+    return {settings(EffectKind::GaussianBlur, {4}),        // direct
+            settings(EffectKind::GaussianBlur, {40}),       // on a reduced picture
+            settings(EffectKind::MotionBlur, {30, 25}),
+            settings(EffectKind::RadialBlur, {30, 50, 50}),
+            settings(EffectKind::UnsharpMask, {100, 3, 0}),
+            aberration(chromatic::kLinear, 12, 30),
+            aberration(chromatic::kRadial, 12, 0, middle)};
+}
+
+// The ways an effect may be held back: not at all, by a selection that reaches the canvas's right and bottom edges, and by
+// Preserve Opacity.
+std::vector<EffectSource> heldBackWays(const EffectSource& s) {
+    EffectSource selected = s, opacity = s;
+    selected.selection = selection::rectangle(s.canvas, QRectF(100, 50, 200, 150), false);
+    opacity.keepAlpha = true;
+    return {s, selected, opacity};
+}
+
+std::string caseName(const EffectSettings& e, const EffectSource& s) {
+    return std::string(effectSpec(e.kind).title) + " " + std::to_string(e.values[0]) + " mode " + std::to_string(e.mode) +
+           (s.selection ? ", a selection" : "") + (s.keepAlpha ? ", Preserve Opacity" : "");
+}
+
+// Faint and full colours, none of them the border's, in the off-canvas part of the edge tiles.
+void paintOffCanvas(TiledImage& image) {
+    image.fill(QRect(300, 0, 10, 200), QColor(10, 200, 30, 3));
+    image.fill(QRect(310, 0, 5, 200), QColor(250, 40, 180));  // and nothing in the last 5 columns
+    image.fill(QRect(0, 200, 320, 30), QColor(20, 60, 240, 117));
+}
+
+int offCanvasChanges(const TiledImage& got, const TiledImage& was) {
+    int changed = 0;
+    for (int y = kUnevenTiles.top(); y <= kUnevenTiles.bottom(); ++y)
+        for (int x = kUnevenTiles.left(); x <= kUnevenTiles.right(); ++x)
+            changed += !was.rect().contains(x, y) && got.pixel(x, y) != was.pixel(x, y);
+    return changed;
+}
+
+}
+
+// The border these effects carry on outwards is only read: a layer filled to the canvas's edges ends there afterwards too.
+TEST(EffectRender, FilledLayerEndsAtCanvas) {
+    EffectSource filled = source(kUnevenCanvas);
+    filled.pixels.fill(QColor(20, 120, 220));
+    for (const EffectSource& s : heldBackWays(filled))
+        for (const EffectSettings& e : reachingEffects())
+            EXPECT_EQ(renderEffect(s, e).contentBounds(true), s.pixels.rect()) << caseName(e, s);
+}
+
+TEST(EffectRender, OffCanvasPaintStays) {
+    EffectSource painted = source(kUnevenCanvas);
+    painted.pixels.fill(QColor(20, 120, 220));
+    paintOffCanvas(painted.pixels);
+    for (const EffectSource& s : heldBackWays(painted))
+        for (const EffectSettings& e : reachingEffects())
+            EXPECT_EQ(offCanvasChanges(renderEffect(s, e), s.pixels), 0) << caseName(e, s);
+}
+
 TEST(EffectRender, NoOpTouchesNoTile) {
     EffectSource s = source(QSize(128, 128));
     s.pixels.fill(Qt::red);
@@ -602,6 +674,21 @@ TEST(EffectSession, PreviewCancelReverts) {
     }
     EXPECT_EQ(doc.layer(id)->pixels.toImage(), before);
     EXPECT_EQ(doc.undoStack()->count(), steps) << "Cancel records nothing";
+}
+
+TEST(EffectSession, OkKeepsOffCanvasPaint) {
+    Document doc(kUnevenCanvas, Qt::white);
+    const LayerId id = doc.currentLayerId();
+    must(doc.fillLayer(id, QColor(200, 50, 50)));
+    TiledImage* pixels = doc.paintTarget(id).value();
+    pixels->fill(QRect(290, 0, 5, 200), Qt::black);  // for the blur to spread
+    paintOffCanvas(*pixels);
+    const TiledImage before = doc.layer(id)->pixels;
+    auto session = EffectSession::begin(doc, settings(EffectKind::MotionBlur, {0, 30})).value();
+    ASSERT_TRUE(session->waitForResult(10s));
+    must(session->commit());
+    EXPECT_NE(doc.layer(id)->pixels.pixel(285, 100), before.pixel(285, 100)) << "blurred";
+    EXPECT_EQ(offCanvasChanges(doc.layer(id)->pixels, before), 0);
 }
 
 TEST(EffectSession, OkIsOneUndoStepOfTheLastSettings) {
@@ -663,6 +750,7 @@ TEST(EffectSession, ALargeLayerDoesNotHoldUpTheCaller) {
     Document doc(QSize(4000, 3000), Qt::white);
     const LayerId id = doc.currentLayerId();
     must(doc.fillLayer(id, QColor(30, 90, 200)));
+    doc.paintTarget(id).value()->fill(QRect(1000, 0, 10, 3000), Qt::white);  // a blur of one flat colour changes nothing
     must(doc.setSelection(selection::rectangle(doc.size(), QRectF(0, 0, 2000, 3000), false)));
     auto session = EffectSession::begin(doc, settings(EffectKind::GaussianBlur, {60})).value();
     const auto start = std::chrono::steady_clock::now();

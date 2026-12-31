@@ -24,11 +24,11 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-/* Changed for Doodlebold, each place marked with its name: Visual C++ compiles it too (compiler.h), and nothing is called from the
+/* Changed for Doodlebold, each place marked with its name: some are as Visual C++ needed them, and nothing is called from the
    system's maths library. The results are the same for every float. From CORE-MATH's revision e2e6db2d. */
 
 #include <stdint.h>
-#include "compiler.h"  // Doodlebold: in place of the GCC-only lines here
+// Doodlebold: the GCC-only lines here are left out.
 
 typedef union {float f; uint32_t u;} b32u32_u;
 typedef union {double f; uint64_t u;} b64u64_u;

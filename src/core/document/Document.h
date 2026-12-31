@@ -346,8 +346,8 @@ public:
     EditResult<> fillLayer(LayerId id, const QColor& color);
     // The Bucket: Fill, weighted by `area`'s coverage in place of the selection's (the caller clips it to the
     // selection), as one undo step. Preserve Opacity, Lock and the mask as target act as they do for Fill. NoChange for an
-    // empty area.
-    EditResult<> fillArea(LayerId id, const QColor& color, const SelectionMask& area);
+    // empty area. `behind` lays it under the layer's own paint (layer_ops::fillBehind); a mask as target is still replaced.
+    EditResult<> fillArea(LayerId id, const QColor& color, const SelectionMask& area, bool behind = false);
     // A new raster layer holding pixels (canvas-sized) above the current layer; it becomes current. SizeMismatch for another
     // canvas size.
     EditResult<LayerId> addImageLayer(TiledImage pixels, const QString& name);
@@ -386,9 +386,9 @@ public:
     EditResult<> deselect();
     EditResult<> invertSelection();
     // Combines shape (built with selection:: operations for this canvas size) with the selection; a result that selects nothing
-    // deselects. undoText replaces the default step name.
+    // deselects. undoText replaces the default step name. Consecutive calls with the same non-zero mergeKey are one undo step.
     EditResult<> setSelection(SelectionMask shape, selection::CombineMode mode = selection::CombineMode::Replace,
-                              const QString& undoText = {});
+                              const QString& undoText = {}, int mergeKey = 0);
     EditResult<> dilateSelection(int pixels);
     EditResult<> erodeSelection(int pixels);
     // The layer's opacity as a selection (Ctrl+click on a thumbnail); a folder: its composite.
@@ -473,7 +473,8 @@ private:
     template <typename Op>
     auto apply(const QString& text, Op&& op, int mergeKey = 0, LayerId mergeLayer = kNoLayer, StepChanges changes = StepChanges::Any);
     // apply for an edit of the selection alone.
-    template <typename Op> EditResult<> applySelection(const QString& text, Op&& op, StepChanges changes = StepChanges::Selection);
+    template <typename Op>
+    EditResult<> applySelection(const QString& text, Op&& op, StepChanges changes = StepChanges::Selection, int mergeKey = 0);
     void installState(DocumentState s);
     void readAhead();
     void framesArrived();

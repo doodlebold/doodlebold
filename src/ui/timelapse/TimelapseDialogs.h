@@ -45,6 +45,12 @@ private:
     QSpinBox* m_maxSize = nullptr;
 };
 
+// What FFmpeg is asked for: the words the dialog opens with.
+enum class FfmpegUse {
+    Exporting,
+    PlayingSound
+};
+
 class FfmpegMissingDialog : public QDialog {
     Q_OBJECT
 public:
@@ -54,7 +60,7 @@ public:
         Located
     };
 
-    FfmpegMissingDialog(const QString& problem, QWidget* parent = nullptr);
+    FfmpegMissingDialog(const QString& problem, QWidget* parent = nullptr, FfmpegUse use = FfmpegUse::Exporting);
     Answer answer() const { return m_answer; }
     QString locatedPath() const { return m_located; }
     static QString packageHint();

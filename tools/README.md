@@ -3,6 +3,15 @@
 How to build, test and package Doodlebold. Everything goes through CMake presets (`CMakePresets.json`), so a developer, the
 workflows in `.github/workflows/` and every operating system run the same commands. CMake 3.25 or newer.
 
+**The compiler** is Clang with the LLD linker, version 22 in every package. On Linux the presets ask for `clang`, `clang++` and LLD.
+On Windows the `windows-clang` presets ask for `clang-cl`, Clang taking the Microsoft compiler's options, with Visual Studio's C++
+library and Windows SDK, so the libraries built for that compiler (Qt's, vcpkg's) fit.
+CMake before 3.29 doesn't know how to ask for a linker and takes the system's own, which works too. The sanitizer presets also need
+Clang's sanitizer libraries and elfutils (Fedora's `compiler-rt` and `elfutils`), which names the functions in their reports.
+
+**A build folder that GCC made** needs `--fresh` once: `cmake --fresh --preset linux-develop`, and the same for each other preset in use.
+Without it CMake drops the preset's settings as it changes the compiler, so a sanitizer folder would build without its sanitizer.
+
 ## Which one to run
 
 | You want to | Run | Takes about (16 cores) |
@@ -18,14 +27,16 @@ workflows in `.github/workflows/` and every operating system run the same comman
 | Look for undefined behaviour alone (overflows, bad shifts, casts and the like), in 5 GB of memory; the first one found stops its test | `cmake --workflow --preset linux-undefined-sanitizer` | 3 minutes after a build, 13 with it |
 | Look for data races (by hand only; builds only the unit tests, and runs the `threads` label) | `cmake --workflow --preset linux-thread-sanitizer` | |
 | Build an RPM and install it | `cmake --workflow --preset fedora-rpm`, then `sudo dnf install build-linux-release/*.rpm` | |
-| Build the Windows zip on Windows | `cmake --workflow --preset windows-zip` (a Developer prompt, `VCPKG_ROOT` set) | |
-| Build and test on Windows without Visual Studio | `cmake --workflow --preset windows-mingw` (an MSYS2 MINGW64 shell with its gcc, cmake, ninja, qt6-base, qt6-svg, qt6-multimedia, gtest and libjpeg-turbo packages) | |
-| Build the Windows zip on Linux | `cmake --workflow --preset windows-mingw-zip` (Fedora's mingw64 packages, which `ci/install-fedora-mingw-packages.sh` installs, or a `fedora:44` container) | 1.5 minutes |
+| Build the Windows zip on Windows | `cmake --workflow --preset windows-zip` (the x64 Native Tools prompt, `VCPKG_ROOT` set, LLVM's `bin` on the `PATH`) | |
+| Build and test on Windows | `cmake --workflow --preset windows-clang`, then `ctest --preset windows-clang-brush-pixels` for every brush-pixel case (the same prompt) | |
+| Look for memory errors on Windows (the plugin helper and the plugins are left out, as on Linux) | `cmake --workflow --preset windows-address-sanitizer` (the same prompt) | 35 minutes after a build |
 | See whether a change made painting faster | `tools/compare_brush_speed.py` | 1 minute, plus building |
 | Check that painting keeps within its speed budget, on a quiet machine | `cmake --workflow --preset linux-speed-budget` | |
 | Check the formatting and clang-tidy of the lines a branch changed | `tools/lint_changed.py`, after an everyday build | Seconds |
 | Check formatting, clang-tidy and every warning, in every file and the benches | `cmake --workflow --preset lint` | 4 minutes after a build |
 | Lay out the sources as `.clang-format` says | `cmake --build build --target format` | Seconds |
+
+On Windows, README.md says what to install and which prompt to use. The tests also need Qt's `bin` folder on the `PATH`.
 
 The everyday build goes in `build/`, every other preset in `build-<preset>/`. `cmake --list-presets all` lists them.
 Installing the same version again takes `sudo dnf reinstall`, or a higher release: `cmake --preset linux-release
@@ -41,7 +52,7 @@ Only release.yml starts the program itself, on a Windows runner.
   that fit Qt and the painting code. Each check left out says why in the file. `tests/`, `plugins/`, `tests/plugins/` and the
   painting folders (`src/core/stroke`, `paint`, `raster`) add a `.clang-tidy` of their own that leaves a few more out, each with
   its reason.
-- **Warnings:** the project's own code builds with `-Wall -Wextra -Wpedantic -Wshadow -Wconversion` (`/W4` on MSVC). Qt's and
+- **Warnings:** the project's own code builds with `-Wall -Wextra -Wpedantic -Wshadow -Wconversion` (`/W4` with `clang-cl`). Qt's and
   miniz's headers are system headers, so their warnings don't show.
 - **The `lint` preset** makes every warning an error, then fails on a file clang-format would change or anything clang-tidy
   reports. It needs clang-format and run-clang-tidy (Fedora's `clang-tools-extra`).
@@ -129,7 +140,7 @@ build/tests/doodlebold_brush_pixels --write tests/fixtures/brush-pixels
 Every system paints the same pixels, so there is one `checksums.txt`, and anyone can write it, on Linux or Windows.
 
 - **The compiler:** `cmake/FloatingPoint.cmake` forbids fused multiply-adds, fast-math and processor-specific flags. The painting
-  files are built with AVX2 and nothing newer (`-mavx2`, `/arch:AVX2`), and the program refuses processors without AVX2 at start-up.
+  files are built with AVX2 and nothing newer (`-mavx2`), and the program refuses processors without AVX2 at start-up.
 - **The maths library:** every system rounds `pow`, `expm1`, `sin` and the like a little differently. With the system's own, MinGW-w64
   painted 141 of the 479 cases otherwise than Linux. So the painting calls one copy of these functions, built into the program,
   through `src/core/util/Maths.h`: musl's (`third_party/musl/`), and for speed CORE-MATH's float `expm1` and `log1p`
@@ -141,9 +152,6 @@ Two checks keep it so. `tools/lint_painting_maths.py` fails on a call to the sys
 
 Measured on 2026-12-04: all 479 cases painted on Windows with GCC 16 (MinGW-w64) match the checksums that Linux had written with
 glibc's functions, so changing the functions moved no pixel.
-
-A MinGW build without optimization (`CMAKE_BUILD_TYPE=Debug`) is the exception: there `std::sqrt` calls MinGW's own function, which
-rounds twice and misses the right answer about once in 4,000 times. Every other build uses the processor's instruction.
 
 ### Brush pixels on other platforms
 
@@ -159,9 +167,6 @@ doodlebold_brush_pixels --compare dumps --only grid/pencil- --pictures pictures
 `--write` gives the same checksums everywhere. The PNG files it writes can differ in their bytes between two versions of Qt while
 holding the same picture, so commit only the pictures whose checksum changed.
 
-A platform could also keep a checksum file of its own (`--checksums`, `--compare --within`, and the jobs of ci.yml that are run by hand).
-That is from before every platform painted the same, and none is known to need it.
-
 ## Hardening
 
 `cmake/Hardening.cmake` gives every build the usual protections against a memory error being turned into running code. Its
@@ -170,8 +175,7 @@ comments say what each one guards against.
 - **Linux:** `-fstack-protector-strong`, `-fstack-clash-protection`, position-independent executables (the plugin helper too),
   full RELRO (`-z relro -z now`) and `-D_FORTIFY_SOURCE=3`. FORTIFY is left out of Debug builds, which aren't optimised, and out of
   the sanitizer builds, where AddressSanitizer replaces the same functions.
-- **Windows:** Control Flow Guard (`/guard:cf`) with MSVC, and the stack protector with MinGW. The CET shadow stack (`/CETCOMPAT`) is
-  left out, as it made painting 8 % slower.
+- **Windows:** Control Flow Guard (`/guard:cf`). The CET shadow stack (`/CETCOMPAT`) is left out, as it made painting 8 % slower.
 
 None of them changes a floating-point result, and every brush-pixel case is the same with them. To see them on a linked
 program: `readelf -h -l -d build/src/doodlebold` shows `DYN`, `GNU_RELRO` and `BIND_NOW`; on Windows, `dumpbin /headers /loadconfig`
@@ -181,8 +185,8 @@ shows `Guard`.
 
 | File | When | Jobs |
 |---|---|---|
-| `pr.yml` | Every pull request | Linux GCC (`test-before-commit`, in `fedora:44`), Windows MSVC (unit and UI tests) |
-| `ci.yml` | Every push to main, or by hand | Linux GCC (`test-before-merge` and `test-thread-counts`), Linux Clang, ASan and UBSan, UI tests with OpenGL on Xvfb, Windows MSVC; by hand also the Windows platform checksums |
+| `pr.yml` | Every pull request | Linux (`test-before-commit`, in `fedora:44`), Windows (unit and UI tests) |
+| `ci.yml` | Every push to main, or by hand | Linux (`test-before-merge` and `test-thread-counts`), ASan and UBSan, UI tests with OpenGL on Xvfb, Windows (unit and UI tests, brush pixels); by hand also the Windows platform checksums |
 | `release.yml` | A release is published, or by hand | The Windows zip (started once on a clean runner), the RPM, the AppImage, attached to the release |
 
 They all install their dependencies through `.github/actions/setup/` and build through the presets above. A step that takes
@@ -210,7 +214,7 @@ day and unless Options > View turns it off, and from Help > Check for Updates. I
 the build's version part by part as numbers, and only tells the user, with a link to the release page. A `-dev` build counts as
 after the release it names, so "1.2.0-dev" is not told of 1.2.0, only of 1.2.1 and later. For the check to see a release, it must be
 published as a full release (not a pre-release) under its `vX.Y.Z` tag. The Windows zip needs Qt's `tls` plugins for HTTPS:
-windeployqt and `cmake/MinGWDeploy.cmake` put them beside the exe.
+windeployqt puts them beside the exe.
 
 To build a release by hand: `cmake --preset linux-release -DDOODLEBOLD_RELEASE_VERSION=v1.2.0`. The version is set at the
 first configure of a build folder; to change it, pass `-DDOODLEBOLD_RELEASE_VERSION=` again (empty for a `-dev` build).
@@ -219,7 +223,7 @@ first configure of a build folder; to change it, pass `-DDOODLEBOLD_RELEASE_VERS
 
 | Tool | What it does |
 |---|---|
-| `compare_brush_speed.py` | Measures how much faster or slower this checkout paints than another commit, which it builds itself with the benches on. Linux only: CPU counters through `perf` (`perf_event_paranoid` at 2 or lower); `--time` needs `taskset`, `--screen` needs `xvfb-run` and Mesa. `--help` for its options. Speed is judged on 2 and 4 cores and software OpenGL, as typical machines have, never on one fast machine alone. |
+| `compare_brush_speed.py` | Measures how much faster or slower this checkout paints than another commit, which it builds itself with the benches on, both with Clang and LLD. Linux only: CPU counters through `perf` (`perf_event_paranoid` at 2 or lower); `--time` needs `taskset`, `--screen` needs `xvfb-run` and Mesa. `--help` for its options. Speed is judged on 2 and 4 cores and software OpenGL, as typical machines have, never on one fast machine alone. |
 | `check.py` | Builds, then runs the tests that a change can affect: [above](#running-only-what-a-change-can-affect). `tools/check.py PRESET...` does it for other test presets, the sanitizers' among them. Linux only. |
 | `slow_tests.py` | Names the tests of the last run that took over 5 seconds without a reason in `slow_tests_allowlist.txt`. |
 | `lint_changed.py` | clang-format and clang-tidy on the lines changed since the branch left `dev` (`--base` for another). Needs Fedora's `clang-tools-extra` and `git-clang-format`. |
@@ -229,6 +233,7 @@ first configure of a build folder; to change it, pass `-DDOODLEBOLD_RELEASE_VERS
 | `lint_ui_theme_tokens.py` | Flags raw sizes, spacings, radii, fonts and colours in the UI code: they come from `src/ui/Theme.h` or the shared components. Exceptions, each with its reason, are in `ui_theme_tokens_allowlist.txt`. |
 | `lint_test_names.py` | Flags test names over 35 characters: a test's name is the one thing it checks, as a short claim. Run as the `test_names` test. |
 | `windows-start-and-quit.ps1` | Starts `doodlebold.exe`, closes it, and fails if it crashes, hangs or quits with an unexpected code. |
+| `sanitizer-symbolizer/` | Names the functions in the sanitizers' reports, private ones of Qt's too. The suppressions go by those names, so without it Qt's known leaks and races fail the tests. The sanitizer presets set it. |
 | `sanitizer-suppressions/` | The leaks and races that belong to Qt, Mesa or the system, which the sanitizer presets pass on. |
 
 ## Adding a tool

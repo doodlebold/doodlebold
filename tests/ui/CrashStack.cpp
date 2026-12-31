@@ -1,6 +1,8 @@
 #include "CrashStack.h"
 
-#ifdef _WIN32
+// Off under AddressSanitizer, which maps its own memory in answer to access violations: each would be printed here as a crash. It prints
+// the stack of a real one itself.
+#if defined(_WIN32) && !defined(__SANITIZE_ADDRESS__)
 
 #include <windows.h>
 // After windows.h, which it needs.

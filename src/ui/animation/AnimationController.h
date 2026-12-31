@@ -122,6 +122,8 @@ public:
 
     // A clip's waveform once FFmpeg has decoded it (it starts decoding the first time it is asked); nullptr until then.
     const SoundPeaks* soundPeaks(const SoundClip& clip);
+    // FFmpeg has just been set up: the clips that waited for it are decoded now, not only from the next Play.
+    void ffmpegSetUp();
     void waitForPeaks();  // for tests: until every clip asked for is decoded
 
 signals:
@@ -129,6 +131,8 @@ signals:
     void refused(const QString& why);
     void timelineShownChanged(bool shown);
     void playingChanged(bool playing);
+    // Play has started and a sound it reaches is silent, as FFmpeg isn't set up. Once for each canvas while it is open.
+    void soundSilent();
     void documentCreated(doodlebold::Document* doc);
 
 protected:
@@ -179,6 +183,7 @@ private:
     void forget(Document* doc);
     std::shared_ptr<const DecodedSound> decodedSound(const SoundClip& clip);
     void retryWithFfmpeg();
+    void tellOfSilentSound(const std::vector<SoundClip>& heard);
 
     TimelinePanel* m_panel;
     ToolsSource m_tools;
@@ -201,6 +206,7 @@ private:
     // By a clip's bytes; nullptr: decoding, or unreadable.
     std::map<std::shared_ptr<const QByteArray>, std::shared_ptr<const DecodedSound>> m_sounds;
     std::set<std::shared_ptr<const QByteArray>> m_withoutFfmpeg;  // of those, the ones asked for while FFmpeg wasn't set up
+    std::set<const Document*> m_toldSilent;  // the canvases soundSilent() was said for
     std::vector<std::thread> m_measurers;
     int m_measuring = 0;
 };

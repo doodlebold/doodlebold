@@ -124,10 +124,11 @@ Written in C++20 with Qt 6.5 or newer, CMake and GoogleTest.
 
 ### Linux
 
-On Fedora, install the dependencies. Other distributions work too with Qt 6.5 or newer, under their own package names.
+It builds with Clang and the LLD linker. On Fedora, install the dependencies. Other distributions work too with Qt 6.5 or newer,
+under their own package names.
 
 ```bash
-sudo dnf install cmake ninja-build gcc-c++ qt6-qtbase-devel qt6-qtsvg-devel qt6-qtwayland-devel qt6-qtmultimedia-devel mesa-libGL-devel gtest-devel gmock-devel libjpeg-turbo-devel wayland-devel wayland-protocols-devel
+sudo dnf install cmake ninja-build clang lld qt6-qtbase-devel qt6-qtsvg-devel qt6-qtwayland-devel qt6-qtmultimedia-devel mesa-libGL-devel gtest-devel gmock-devel libjpeg-turbo-devel wayland-devel wayland-protocols-devel
 ```
 
 Optional: `ffmpeg-free` for video and timelapse export and to hear an animation's sound clips, and `ccache` for faster rebuilds.
@@ -146,32 +147,20 @@ cmake --workflow --preset test-before-commit
 
 ### Windows
 
-There are two ways to build on Windows, and one of them is enough. A third makes the Windows zip on Linux.
+It builds with Clang and Visual Studio's libraries. You need [LLVM](https://releases.llvm.org) 22
+(`winget install LLVM.LLVM --version 22.1.8`; without the version it installs the newest), Visual Studio 2022 or its Build Tools with
+the C++ desktop workload, for the C++ library and the Windows SDK, Qt 6.5 or newer (MSVC 2022 64-bit, with its Qt Multimedia add-on),
+CMake 3.25 or newer, and `vcpkg install gtest libjpeg-turbo`.
 
-**With MSYS2**, the simpler one: install [MSYS2](https://www.msys2.org) and the packages [tools/README.md](tools/README.md) lists.
-Then build and run the tests in its MINGW64 shell:
-
-```bash
-cmake --workflow --preset windows-mingw
-```
-
-**With Visual Studio**, which the released zip is built with: you need Visual Studio 2022 with the C++ desktop workload, Qt 6.5 or
-newer (MSVC 2022 64-bit, with its Qt Multimedia add-on), CMake 3.25 or newer, and `vcpkg install gtest libjpeg-turbo`. In a Developer prompt, with `VCPKG_ROOT`
-set and Qt's `bin` folder on the `PATH`:
+Open the "x64 Native Tools Command Prompt for VS 2022" (the plain Developer Command Prompt builds 32-bit programs, which fails). Set
+`VCPKG_ROOT` after opening it, as Visual Studio can point it at its own vcpkg, and put LLVM's and Qt's `bin` folders on the `PATH`:
 
 ```bat
-cmake --workflow --preset windows-msvc
+cmake --workflow --preset windows-clang
 cmake --workflow --preset windows-zip
 ```
 
 The first builds and runs the tests, the second makes the zip, with Qt beside `doodlebold.exe`.
-
-**From Linux**, with Fedora's MinGW-w64 packages (`ci/install-fedora-mingw-packages.sh` installs them), the Windows zip without
-the tests:
-
-```bash
-cmake --workflow --preset windows-mingw-zip
-```
 
 ## 💜 Credits
 

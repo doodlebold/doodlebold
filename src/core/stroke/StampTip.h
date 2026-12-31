@@ -2,6 +2,7 @@
 
 #include "core/stroke/StrokeMerge.h"
 #include "core/input/InputSample.h"
+#include "core/stroke/PixelLine.h"
 #include "core/stroke/Bristles.h"
 #include "core/stroke/StampForm.h"
 #include "core/stroke/StrokeBuffer.h"
@@ -339,13 +340,11 @@ struct StampTip {
     // the merge's full point.
     bool onGrid = false;
     float fullAt = 1.0f;
-    // A hard disc, the Pixel Art Pen's: each stamp lays the whole of every pixel whose centre is within its radius, and of the
-    // pixel its centre is in, and nothing anywhere else, solid, with no outline, rim or ramp, whatever its opacity's solve would say.
+    // A hard disc, the Pixel Pen's: each stamp lays the whole of every pixel whose centre is within its radius, and of the pixel its
+    // centre is in, and nothing anywhere else, solid, with no outline, rim or ramp. Where they go is PixelLine's to say. The width is the
+    // size in whole pixels, never under one, times the pressure's share with hardFollowsPressure, and then never under one either.
     bool hard = false;
-    // A hard disc of whole pixels, the Pixel Art Pen's: its width is the size in whole pixels, never under one, times the pressure's
-    // share (1 with its size pressure off), to the nearest whole pixel, halves up. It is centred on the pixel under the pen, an even
-    // width half a pixel right and down, on its corner (kEvenWidthShift), and a width of 0 lays nothing.
-    bool wholePixels = false;
+    bool hardFollowsPressure = false;
     // A form: each stamp's outline is the round one's and the picture's, Strength of the way to the picture, and so is its
     // paint, Strength of the way to all of it inside the picture's reach. Not on the grid, and with no skirt: the picture is the outline.
     std::shared_ptr<const StampForm> form{};
@@ -437,9 +436,13 @@ private:
         double opacity = 1.0;
     };
     Walked stampAt(const Place& place);
-    int wholePixelWidth(double share) const;
-    QPointF wholePixelCentre(QPointF pen, int width) const;
-    bool laysNothingAt(const Place& place) const;
+    // The Pixel Pen's own walk (StampTip::hard).
+    double pixelWidthAt(const Place& place) const;
+    std::optional<PixelTip> pixelTipAt(const Place& place) const;
+    void walkPixels(const Place& from, const Place& to);
+    void reachPixelTip(const Place& place);
+    void endPixels();
+    void placePixelTips(const std::vector<PixelTip>& tips);
     double radiusOf(double share) const;
     struct Outline {
         double blur = 0.0;
@@ -510,14 +513,16 @@ private:
     double m_peakPressure = 0.0;
     double m_untilNext = 0.0;  // how far along the next line its first stamp goes
     double m_travelled = 0.0;
+    double m_furthest = 0.0;  // px: the furthest the pen has been from where it landed
+    PixelLine m_pixels;
     double m_sampleLength = 0.0;  // the path from the last sample to the next, as walkTo lays it
     double m_sampleWalked = 0.0;  // how much of it the lines laid so far cover
     std::optional<Place> m_lastStamp;  // where the last stamp of a walked line went, for fadeStep
     bool m_firstTwice = false;  // with penLaysFirstTwice, a pen's stroke, whose first walked stamp isn't laid yet
     std::vector<Stamp> m_placed;  // not handed out yet
     std::unordered_map<std::uint64_t, double> m_opacities;  // solved already, by rounded radius and target
-    // Kept with the walk, not thread_local: MinGW's emulated TLS frees a thread's storage before its thread_local destructors run
-    // (GCC bug 80816), which corrupted the heap as a stroke's thread ended.
+    // Kept with the walk, not thread_local, because of MinGW, which built the Windows program before Clang did: it freed a thread's
+    // storage before the thread_local destructors ran (GCC bug 80816), which corrupted the heap as a stroke's thread ended.
     std::map<std::tuple<int, double, std::int64_t>, double> m_brushDabOpacities;
 };
 
@@ -587,6 +592,7 @@ private:
         float skirtSquared = 0.0f;  // with a skirt, within this squared it may lay one
         int left = 0, top = 0, right = 0, bottom = 0;  // boundsOf, worked out once a stamp, not once a tile
     };
+    static std::pair<int, int> rowWithin(const Deep& deep, int y, int left, int right);
     std::vector<Deep> m_deep;
     std::vector<PixelFrame> m_frames;  // with a skirt, every kept stamp's, by its place in m_stamps
     std::size_t m_nextToLay = 0;

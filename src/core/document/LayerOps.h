@@ -93,6 +93,9 @@ void movePatterns(LayerStack& layers, const std::vector<LayerId>& ids, const QPo
 // part only, each pixel moving toward transparent / the colour by its coverage.
 EditResult<> clear(DocumentState& s, LayerId id);
 EditResult<> fill(DocumentState& s, LayerId id, const QColor& color);
+// Fill behind what the layer has: each pixel keeps its own colour and coverage, and the colour, weighted by `area`'s coverage, shows
+// through what is left. NoChange where nothing is left to show it: Preserve Opacity, solid paint, or a transparent colour.
+EditResult<> fillBehind(DocumentState& s, LayerId id, const QColor& color, const SelectionMask& area);
 
 // A mask is coverage per pixel: 1.0 shows the layer, 0 hides it. New Layer Mask shows everything, or with a selection shows what
 // is selected (its soft edges too) and deselects; it is switched on and linked, and becomes the editing target; folders and text

@@ -47,7 +47,7 @@ void TimelapseController::setConfiguredPath(const QString& path) {
         s.setValue(kFfmpegPathKey, path);
 }
 
-std::optional<FfmpegTools> TimelapseController::tools(bool ask) {
+std::optional<FfmpegTools> TimelapseController::tools(bool ask, FfmpegUse use) {
     if (m_tools)
         return m_tools;
     for (;;) {
@@ -68,7 +68,7 @@ std::optional<FfmpegTools> TimelapseController::tools(bool ask) {
                 return std::nullopt;
             continue;
         }
-        FfmpegMissingDialog dialog(describe(found.error()), m_parent);
+        FfmpegMissingDialog dialog(describe(found.error()), m_parent, use);
         dialog.exec();
         switch (dialog.answer()) {
         case FfmpegMissingDialog::Answer::Cancel: return std::nullopt;
