@@ -61,6 +61,8 @@ add_library(doodlebold_core STATIC
   core/effects/PluginFilter.cpp core/effects/PluginFilter.h
   core/io/DoodleFormat.cpp core/io/DoodleFormat.h
   core/io/ReplacingFile.cpp core/io/ReplacingFile.h
+  core/io/FileSwap.cpp core/io/FileSwap.h
+  core/io/FilePath.cpp core/io/FilePath.h
   core/io/ModelledTileCodec.cpp core/io/ModelledTileCodec.h
   core/io/SplitTileCodec.cpp core/io/SplitTileCodec.h
   core/io/ByteIO.h
@@ -110,6 +112,7 @@ add_library(doodlebold_core STATIC
   core/stroke/Bristles.cpp core/stroke/Bristles.h
   core/stroke/StampForm.cpp core/stroke/StampForm.h
   core/stroke/PressureCurve.cpp core/stroke/PressureCurve.h
+  core/stroke/PixelLine.cpp core/stroke/PixelLine.h
   core/stroke/StampTip.cpp core/stroke/StampTip.h
   core/stroke/DabTip.cpp core/stroke/DabTip.h
   # DabTip.cpp's parts, which it includes: listed so they show with it, not compiled on their own
@@ -124,9 +127,11 @@ add_library(doodlebold_core STATIC
   core/stroke/TimingLog.cpp core/stroke/TimingLog.h
   core/stroke/Variant.cpp core/stroke/Variant.h
   core/selection/MagicWand.cpp core/selection/MagicWand.h core/selection/WandMode.h
+  core/selection/WandAreas.cpp core/selection/WandAreas.h core/selection/PixelGrid.h
   core/selection/SelectionMask.cpp core/selection/SelectionMask.h
   core/selection/SelectionOps.cpp core/selection/SelectionOps.h
   core/selection/SelectionOutline.cpp core/selection/SelectionOutline.h
+  core/selection/WandWorker.cpp core/selection/WandWorker.h
   core/transform/Lift.cpp core/transform/Lift.h
   core/transform/Resample.cpp core/transform/Resample.h
   core/transform/Warp.cpp core/transform/Warp.h
@@ -151,6 +156,7 @@ add_library(doodlebold_core STATIC
   core/timelapse/TimelapseReplay.cpp core/timelapse/TimelapseReplay.h
   core/ffmpeg/ExternalProcess.cpp core/ffmpeg/ExternalProcess.h
   core/ffmpeg/Ffmpeg.cpp core/ffmpeg/Ffmpeg.h
+  core/ffmpeg/FfmpegOutput.cpp core/ffmpeg/FfmpegOutput.h
   core/ffmpeg/FrameEncoder.cpp core/ffmpeg/FrameEncoder.h
   core/view/MipmapChain.cpp core/view/MipmapChain.h
   core/view/ViewNavigator.cpp core/view/ViewNavigator.h

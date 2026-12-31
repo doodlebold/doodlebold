@@ -21,8 +21,8 @@ public:
     explicit TimelapseController(QWidget* dialogParent, QObject* parent = nullptr);
 
     // FFmpeg, located once per session (the configured path, Doodlebold's tools folder, the PATH). When it is missing and `ask`
-    // is true the user is asked to install or locate it; nullopt if there is none in the end.
-    std::optional<FfmpegTools> tools(bool ask = true);
+    // is true the user is asked to install or locate it, in words for `use`; nullopt if there is none in the end.
+    std::optional<FfmpegTools> tools(bool ask = true, FfmpegUse use = FfmpegUse::Exporting);
     static QString configuredPath();
     static void setConfiguredPath(const QString& path);
 

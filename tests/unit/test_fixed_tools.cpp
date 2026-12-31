@@ -176,6 +176,16 @@ TEST(FixedToolsJson, MissingOptionsDefault) {
     EXPECT_EQ(back.value().fixed, FixedToolOptions{});
 }
 
+// Color Tolerance started at 0 once: whoever saved that keeps it.
+TEST(FixedToolsJson, SavedToleranceIsKept) {
+    EXPECT_EQ(FixedToolOptions{}.wand.colourThreshold, 16);
+    ToolBoxState state = defaultToolBoxState();
+    state.fixed.wand.colourThreshold = 0;
+    const auto back = toolBoxStateFromJson(toJson(state));
+    ASSERT_TRUE(back.ok());
+    EXPECT_EQ(back.value().fixed.wand.colourThreshold, 0);
+}
+
 TEST(FixedToolsJson, BadValuesKeepDefaults) {
     QJsonObject json = toJson(defaultToolBoxState());
     json["fixedTools"] = QJsonObject{

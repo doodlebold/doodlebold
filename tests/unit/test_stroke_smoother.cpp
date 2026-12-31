@@ -289,6 +289,29 @@ TEST(StrokeSmoother, LiftNarrowsToAPoint) {
     EXPECT_GT(rest.front().pressure, 0.4) << "it narrows over the run, not at once";
 }
 
+// A pen that stays near where it landed ends at the most it pressed, at any level, and one that goes further is smoothed.
+TEST(StrokeSmoother, NearDotEndsAtItsFirmest) {
+    for (const double x : {0.0, 1.0, 3.0}) {
+        StrokeSmoother::Ends ends;
+        ends.liftAtZero = true;
+        ends.dotReach = 1.5;
+        StrokeSmoother smoother(12, ends);
+        feedAll(smoother, {at(0.0, 0.0, 0.3, 0), at(x, 0.0, 0.9, 8), at(x, 0.0, 0.2, 16)});
+        const std::vector<InputSample> rest = smoother.finish();
+        ASSERT_FALSE(rest.empty());
+        EXPECT_EQ(rest.back().pos, QPointF(x, 0.0));
+        EXPECT_DOUBLE_EQ(rest.back().pressure, x < 1.5 ? 0.9 : 0.0) << x;
+    }
+}
+
+TEST(StrokeSmoother, LightStartIsKeptIfAsked) {
+    StrokeSmoother::Ends ends;
+    ends.startsLight = true;
+    StrokeSmoother keeps(0, ends), drops(0);
+    EXPECT_EQ(keeps.feed(at(5.0, 5.0, 0.01, 0)).size(), 1u);
+    EXPECT_TRUE(drops.feed(at(5.0, 5.0, 0.01, 0)).empty());
+}
+
 TEST(StrokeSmoother, SameInputGivesTheSamePath) {
     const auto path = [] {
         StrokeSmoother smoother(4);

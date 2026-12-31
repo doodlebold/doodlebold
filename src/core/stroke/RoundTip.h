@@ -67,7 +67,6 @@ struct RoundTip {
     double clickShare = 0.0;  // see StampTip
     double clickPower = 1.0;
     bool hard = false;  // see StampTip
-    bool wholePixels = false;  // see StampTip
     std::shared_ptr<const StampForm> form{};  // see StampTip
     bool pictureStamps = false;  // see StampTip
     double pictureAngle = 0.0;

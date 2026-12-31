@@ -611,14 +611,16 @@ QString FfmpegMissingDialog::packageHint() {
 #endif
 }
 
-FfmpegMissingDialog::FfmpegMissingDialog(const QString& problem, QWidget* parent) : QDialog(parent) {
-    setWindowTitle(tr("Exporting needs FFmpeg"));
+FfmpegMissingDialog::FfmpegMissingDialog(const QString& problem, QWidget* parent, FfmpegUse use) : QDialog(parent) {
+    const bool sound = use == FfmpegUse::PlayingSound;
+    setWindowTitle(sound ? tr("Playing sound needs FFmpeg") : tr("Exporting needs FFmpeg"));
     auto* layout = new QVBoxLayout(this);
     Theme::padDialog(layout);
-    auto* text = new QLabel(tr("<b>Exporting needs FFmpeg</b><br>Doodlebold writes the timelapse with FFmpeg, a free program that "
-                               "runs beside it.<br>%1")
-                                .arg(problem.toHtmlEscaped()),
-                            this);
+    const QString needs = sound ? tr("<b>Playing sound needs FFmpeg</b><br>Doodlebold reads sound clips with FFmpeg, a free program that "
+                                     "runs beside it.<br>%1")
+                                : tr("<b>Exporting needs FFmpeg</b><br>Doodlebold writes the timelapse with FFmpeg, a free program that "
+                                     "runs beside it.<br>%1");
+    auto* text = new QLabel(needs.arg(problem.toHtmlEscaped()), this);
     text->setWordWrap(true);
     layout->addWidget(text);
     if (const QString hint = packageHint(); !hint.isEmpty()) {
@@ -649,5 +651,4 @@ FfmpegMissingDialog::FfmpegMissingDialog(const QString& problem, QWidget* parent
     });
     layout->addWidget(buttons);
 }
-
 }

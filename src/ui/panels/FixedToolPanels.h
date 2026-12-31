@@ -64,6 +64,7 @@ private:
     QWidget* m_perspectiveRow = nullptr;
     ValueBar* m_warpGridBar = nullptr;  // Warp's cells along each side, shown while Warp is the open transform's mode
     QWidget* m_warpGridRow = nullptr;
+    QWidget* m_gapRow = nullptr;  // Close Gaps, greyed where the wand doesn't use it
     QComboBox* m_resample[3] = {nullptr, nullptr, nullptr};
     QButtonGroup* m_lassoModes = nullptr;
     QCheckBox* m_lassoAa = nullptr;

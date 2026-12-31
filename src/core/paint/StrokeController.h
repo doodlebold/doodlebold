@@ -58,7 +58,7 @@ public:
     void repaintAlong(const std::vector<InputSample>& path);
     // The layer as it was before the stroke, for as long as nothing is painted again.
     void clearPainted();
-    // Shows the running stroke along `path` by its own look (StrokeRibbon), until it's painted again or ended: quick enough for every
+    // Shows the running stroke along `path` by its own look (StrokeRibbon; the Pixel Pen's by painting it), until it's painted again or ended: quick enough for every
     // frame of a change, for a view 2^level zoomed out. `path` has the samples of shapeSamples().
     void showAlong(const std::vector<InputSample>& path, int level);
     bool isShownAlong() const { return m_shownAlong; }
@@ -77,6 +77,7 @@ private:
     void report(const QRegion& dirty);
     void rollBack();
     void takeShownOff();
+    void showPainted(const std::vector<InputSample>& path);
     StrokePlace placeOf(const TiledImage& layer) const;
     void paint(const std::vector<InputSample>& samples);
     void paintRestOfStroke();

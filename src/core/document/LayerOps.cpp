@@ -885,6 +885,50 @@ EditResult<> fill(DocumentState& s, LayerId id, const QColor& color) {
     return {};
 }
 
+EditResult<> fillBehind(DocumentState& s, LayerId id, const QColor& color, const SelectionMask& area) {
+    const auto target = editableRaster(s, id);
+    if (!target)
+        return Failure::failure(target.error());
+    LayerNode& n = *target.value();
+    const std::array<Channel, 4> behind = TiledImage::premultiplied(color);
+    if (n.props.preserveOpacity || behind[3] == 0)
+        return Failure::failure(EditError::NoChange);
+    // The colour's coverage first, as fill weighs it: over an empty pixel the two give the same to the last bit.
+    const auto added = [&behind](std::size_t c, int coverage, int alpha) {
+        return mulChannel(mulChannel(behind[c], coverage), kChannelOne - alpha);
+    };
+    bool changed = false;
+    TilePtr whole;  // every wholly filled tile shares one, as in fill
+    for (const auto& [coord, areaTile] : area.tiles()) {
+        const Tile* had = n.pixels.tile(coord.x, coord.y);
+        if (!had && SelectionMask::isFull(areaTile.get())) {
+            if (!whole)
+                whole = TiledImage::uniformTile(behind);
+            n.pixels.setTile(coord.x, coord.y, whole);
+            changed = true;
+            continue;
+        }
+        // Looked for first, so a tile that keeps every pixel isn't copied for the undo step.
+        bool takesAny = false;
+        for (std::size_t i = 0; i < std::size_t(SelectionTile::kValues) && !takesAny; ++i)
+            takesAny = added(3, areaTile->v[i], had ? had->px[i * 4 + 3] : 0) > 0;
+        if (!takesAny)
+            continue;
+        changed = true;
+        Tile* t = n.pixels.writableTile(coord.x, coord.y);
+        for (std::size_t i = 0; i < std::size_t(SelectionTile::kValues); ++i) {
+            Channel* p = &t->px[i * 4];
+            const int alpha = p[3];
+            for (std::size_t c = 0; c < 4; ++c)
+                p[c] = static_cast<Channel>(p[c] + added(c, areaTile->v[i], alpha));
+        }
+    }
+    if (!changed)
+        return Failure::failure(EditError::NoChange);
+    n.pixels.squeeze();
+    return {};
+}
+
 void renderText(LayerNode& node) {
     // Fonts need a GUI application; without one (command-line tools, core tests) the pixels stay as they are.
     if (!node.text || !qobject_cast<QGuiApplication*>(QCoreApplication::instance()))

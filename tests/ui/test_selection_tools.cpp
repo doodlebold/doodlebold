@@ -23,6 +23,8 @@
 #include <QListWidget>
 #include <QFontDatabase>
 #include <QElapsedTimer>
+#include <QMdiArea>
+#include <QMdiSubWindow>
 #include <QMenu>
 #include <QKeyEvent>
 #include <QLabel>
@@ -487,6 +489,15 @@ TEST_F(SelectionToolsTest, PanelsEditTheOptionsAndFollowThem) {
     EXPECT_EQ(w.source, WandSource::MergedImage);
     EXPECT_FALSE(w.antialias);
 
+    const auto* closeGaps = find("gapBar");
+    EXPECT_TRUE(closeGaps->isEnabled());
+    static_cast<QAbstractButton*>(find("wand_allSimilar"))->click();
+    EXPECT_FALSE(closeGaps->isEnabled()) << "All Similar Colors closes no gaps";
+    EXPECT_FALSE(closeGaps->parentWidget()->isEnabled()) << "its label too";
+    EXPECT_TRUE(test::saveScreenshot(panel.grab(), QStringLiteral("tool_panel_wand_all_similar")));
+    static_cast<QAbstractButton*>(find("wand_similar"))->click();
+    EXPECT_TRUE(closeGaps->isEnabled());
+
     FixedToolOptions o = tools.fixedOptions();
     o.wand.gapTolerance = 21;
     tools.setFixedOptions(o);
@@ -925,6 +936,178 @@ TEST_F(CanvasToolsTest, TheWandSelectsTheAreaAroundTheClick) {
     EXPECT_EQ(r.selected(), kDoc.width() * kDoc.height() - 40 * 40) << "the transparent rest";
     r.click({80.5, 60.5}, Qt::ShiftModifier);
     EXPECT_EQ(r.selected(), kDoc.width() * kDoc.height()) << "Shift adds";
+}
+
+namespace {
+
+// Two close reds side by side and the darker one again farther off, on clear, so that the tolerance and the mode each say how much a click
+// on the darker takes in.
+constexpr QRect kDarkRed(20, 20, 30, 40), kPaleRed(50, 20, 30, 40), kFarRed(120, 20, 30, 40);
+constexpr int kRedArea = 30 * 40;  // px: each of them
+constexpr int kBothReds = 40;  // Color Tolerance that takes in the paler red too
+const QPointF kOnDarkRed(30.5, 30.5);
+
+void tuneTo(ToolBox& tools, const std::function<void(WandToolOptions&)>& change) {
+    FixedToolOptions o = tools.fixedOptions();
+    change(o.wand);
+    tools.setFixedOptions(o);
+}
+
+// A canvas with the reds and the wand in hand, set to one red.
+void readyToTune(Rig& r) {
+    r.paint(kDarkRed, QColor(180, 0, 0));
+    r.paint(kPaleRed, QColor(200, 0, 0));
+    r.paint(kFarRed, QColor(180, 0, 0));
+    r.use(FixedTool::MagicWand);
+    tuneTo(r.tools, [](WandToolOptions& w) {
+        w.mode = selection::WandMode::SimilarColour;
+        w.colourThreshold = 0;
+    });
+}
+
+// Tuning lands on the event loop once its search is done; whether `pixels` came to be selected.
+bool comesToSelect(const Rig& r, int pixels) {
+    constexpr qint64 kMostWaitMs = 60000;  // as for the selection pens
+    QElapsedTimer waited;
+    waited.start();
+    while (r.selected() != pixels && waited.elapsed() < kMostWaitMs)
+        QCoreApplication::processEvents();
+    return r.selected() == pixels;
+}
+
+void tolerate(Rig& r, int tolerance) {
+    tuneTo(r.tools, [tolerance](WandToolOptions& w) { w.colourThreshold = tolerance; });
+}
+
+}
+
+namespace {
+
+// Whether taking in the paler red too changes the selection or the undo steps.
+bool tuningChanges(Rig& r) {
+    constexpr qint64 kTuningTakesMs = 100;  // many times what a search of so small a canvas does
+    const int steps = r.steps(), before = r.selected();
+    tolerate(r, kBothReds);
+    QElapsedTimer waited;
+    waited.start();
+    while (waited.elapsed() < kTuningTakesMs)
+        QCoreApplication::processEvents();
+    return r.steps() != steps || r.selected() != before;
+}
+
+}
+
+TEST_F(CanvasToolsTest, SettingsTuneTheLastClick) {
+    readyToTune(r);
+    const int before = r.steps();
+    r.click(kOnDarkRed);
+    ASSERT_EQ(r.selected(), kRedArea);
+    tolerate(r, kBothReds);
+    EXPECT_TRUE(comesToSelect(r, 2 * kRedArea)) << "Color Tolerance";
+    tuneTo(r.tools, [](WandToolOptions& w) { w.mode = selection::WandMode::AllSimilar; });
+    EXPECT_TRUE(comesToSelect(r, 3 * kRedArea)) << "the mode";
+    tolerate(r, 0);
+    EXPECT_TRUE(comesToSelect(r, 2 * kRedArea));
+    tuneTo(r.tools, [](WandToolOptions& w) { w.antialias = true; });
+    EXPECT_TRUE(comesToSelect(r, 2 * (32 * 42))) << "Smooth Edge: a pixel more each way";
+    EXPECT_EQ(r.steps(), before + 1) << "the click and its tuning are one undo step";
+    ASSERT_TRUE(r.doc.undo().ok());
+    EXPECT_FALSE(r.doc.selection());
+    ASSERT_TRUE(r.doc.redo().ok());
+    EXPECT_EQ(r.selected(), 2 * (32 * 42)) << "redone as it was tuned";
+}
+
+TEST_F(CanvasToolsTest, TuningFollowsTheSource) {
+    readyToTune(r);
+    r.click(kOnDarkRed);
+    ASSERT_TRUE(r.doc.addLayer());
+    r.click(kOnDarkRed);
+    const int all = kDoc.width() * kDoc.height();
+    ASSERT_EQ(r.selected(), all) << "the new layer is empty";
+    tuneTo(r.tools, [](WandToolOptions& w) { w.source = WandSource::MergedImage; });
+    EXPECT_TRUE(comesToSelect(r, kRedArea));
+    tuneTo(r.tools, [](WandToolOptions& w) { w.source = WandSource::CurrentLayer; });
+    EXPECT_TRUE(comesToSelect(r, all));
+}
+
+// Shift and Alt clicks: what was selected before the click stays out of its tuning.
+TEST_F(CanvasToolsTest, TuningKeepsEarlierClicks) {
+    readyToTune(r);
+    r.click(kOnDarkRed + QPointF(100, 0));
+    ASSERT_EQ(r.selected(), kRedArea);
+    r.click(kOnDarkRed, Qt::ShiftModifier);
+    ASSERT_EQ(r.selected(), 2 * kRedArea);
+    const int steps = r.steps();
+    tolerate(r, kBothReds);
+    EXPECT_TRUE(comesToSelect(r, 3 * kRedArea));
+    tolerate(r, 0);
+    EXPECT_TRUE(comesToSelect(r, 2 * kRedArea)) << "tuned back, the paler red is let go again";
+    tolerate(r, kBothReds);
+    ASSERT_TRUE(comesToSelect(r, 3 * kRedArea));
+    EXPECT_EQ(r.steps(), steps);
+    r.click(kOnDarkRed, Qt::AltModifier);
+    ASSERT_EQ(r.selected(), kRedArea) << "Alt takes both reds away";
+    tolerate(r, 0);
+    EXPECT_TRUE(comesToSelect(r, 2 * kRedArea)) << "and tuned, only the darker";
+    EXPECT_EQ(r.steps(), steps + 1);
+}
+
+// Once the click is over, the settings are the next click's.
+TEST_F(CanvasToolsTest, OtherChangesEndTheTuning) {
+    readyToTune(r);
+    const auto clicked = [this] {
+        tolerate(r, 0);
+        r.click(kOnDarkRed);
+        return r.selected() == kRedArea;
+    };
+    const auto tunes = [this] { return tuningChanges(r); };
+    ASSERT_TRUE(clicked());
+    ASSERT_TRUE(r.doc.invertSelection().ok());
+    EXPECT_FALSE(tunes()) << "another change to the selection";
+
+    ASSERT_TRUE(clicked());
+    ASSERT_TRUE(r.doc.addLayer());
+    EXPECT_FALSE(tunes()) << "a change to the canvas";
+    ASSERT_TRUE(r.doc.undo().ok());
+
+    ASSERT_TRUE(clicked());
+    r.use(FixedTool::Lasso);
+    r.use(FixedTool::MagicWand);
+    EXPECT_FALSE(tunes()) << "another tool";
+
+    ASSERT_TRUE(clicked());
+    ASSERT_TRUE(r.doc.undo().ok());
+    EXPECT_FALSE(tunes()) << "the click undone";
+}
+
+TEST_F(CanvasToolsTest, AnotherFrameEndsTheTuning) {
+    readyToTune(r);
+    ASSERT_TRUE(r.doc.addFrames(1).ok());
+    ASSERT_TRUE(r.doc.goToFrame(0).ok());
+    r.click(kOnDarkRed);
+    ASSERT_EQ(r.selected(), kRedArea);
+    ASSERT_TRUE(r.doc.goToFrame(1).ok());
+    EXPECT_FALSE(tuningChanges(r));
+}
+
+// Every open canvas shares the one set of tools, so a setting changed for one mustn't change the others' selections.
+TEST_F(CanvasToolsTest, OnlyTheCurrentCanvasTunes) {
+    readyToTune(r);
+    QMdiArea area;
+    QMdiSubWindow* its = area.addSubWindow(&r.canvas);
+    QMdiSubWindow* other = area.addSubWindow(new QWidget);
+    area.show();
+    r.canvas.resize(800, 600);
+    r.canvas.resetView();
+    area.setActiveSubWindow(its);
+    r.click(kOnDarkRed);
+    EXPECT_EQ(r.selected(), kRedArea);
+    area.setActiveSubWindow(other);
+    EXPECT_FALSE(tuningChanges(r));
+    area.setActiveSubWindow(its);
+    tolerate(r, kBothReds + 1);
+    EXPECT_TRUE(comesToSelect(r, 2 * kRedArea)) << "back on it, the click is tuned again";
+    r.canvas.setParent(nullptr);  // the test's own, not the area's to delete
 }
 
 TEST_F(CanvasToolsTest, WandOnAFolderIsRefused) {

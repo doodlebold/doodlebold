@@ -1,10 +1,15 @@
 #pragma once
 
+#include "core/layers/LayerStack.h"
+#include "core/selection/WandWorker.h"
+#include "core/tools/FixedTool.h"
 #include "ui/tools/CanvasTool.h"
 
+#include <QObject>
 #include <QPoint>
 #include <QPolygonF>
 
+#include <memory>
 #include <optional>
 
 namespace doodlebold {
@@ -95,13 +100,38 @@ private:
     QPoint m_outlineShift;
 };
 
+// A click selects. Until another click, any other change to the selection or the canvas, or another tool, the settings changed after
+// it work the same click out again, within its undo step.
 class WandTool : public CanvasTool {
 public:
-    using CanvasTool::CanvasTool;
+    explicit WandTool(ToolHost& host);
     void press(const ToolPointer& p) override;
     void move(const ToolPointer&) override {}
     void release(const ToolPointer&) override {}
     bool isActive() const override { return false; }
+    void cancel() override { forgetClick(); }
+
+private:
+    struct Click {
+        QPoint seed;
+        LayerId layer;                        // the current one then: Current Layer still means it after another is chosen
+        std::optional<SelectionMask> before;  // what was selected
+        selection::CombineMode combine = selection::CombineMode::Replace;
+        WandToolOptions options;  // it was last worked out with
+        std::optional<TiledImage> merged;  // the visible layers together, once they were asked for
+        int mergeKey = 0;
+    };
+
+    std::optional<TiledImage> sourceOf(Click& click);
+    void setSelection(SelectionMask selection, selection::CombineMode mode);
+    void followOptions();
+    void landTuning();
+    void forgetClick();
+
+    std::optional<Click> m_click;
+    bool m_selecting = false;  // the change to the undo stack is this tool's own
+    QObject m_context;  // what the worker's news and the document's are queued to; it outlives the worker
+    std::unique_ptr<selection::WandWorker> m_worker;  // once a click has been tuned
 };
 
 }

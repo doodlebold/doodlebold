@@ -161,6 +161,7 @@ private:
         std::function<void(bool)> toggled;
         Enable enable = Enable::Document;
         bool checkedAtStart = false;
+        bool movesOnlyView = false;  // CanvasView::markMovesOnlyView
     };
 
     void buildMenus();
@@ -223,6 +224,7 @@ private:
     void watchLayerMenu();
     void updateFrameStatus();
     void bind(const QString& id, std::function<void()> run, Enable enable = Enable::Document);
+    void bindView(const QString& id, std::function<void(CanvasView*)> move);
     void bindCheck(const QString& id, bool checked, std::function<void(bool)> toggled, Enable enable = Enable::Always);
     QAction* actionFor(std::string_view id);
     bool populate(const menu::Entry& entry, QMenu* menu);
@@ -327,6 +329,8 @@ private:
     bool worksWhileAStrokePaints(const QWidget* widget) const;
     void showError(const QString& text);
     void refusePainting(EditError why);
+    // Played without its sound: the message offers to set FFmpeg up.
+    void offerSoundSetUp();
     // A plugin the last crash was in waits for the user's say; one not seen before (or changed) is offered.
     void askAboutPlugins();
     void withCanvas(const std::function<void(CanvasView*)>& f);

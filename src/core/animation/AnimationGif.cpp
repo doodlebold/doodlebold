@@ -1,5 +1,6 @@
 #include "core/animation/AnimationGif.h"
 
+#include "core/ffmpeg/FfmpegOutput.h"
 #include "core/io/FileError.h"
 #include "core/io/FileLimits.h"
 #include "core/io/PictureFormats.h"
@@ -611,10 +612,9 @@ AnimationExportResult exportGif(const FfmpegTools& tools, const GifExportPlan& p
     };
     if (!run(paletteArguments(list, palette, settings.transparent), 1))
         return result;
-    if (!run(gifArguments(list, palette, plan, settings, output), 2)) {
-        QFile::remove(output);
+    FfmpegOutput gif(output);
+    if (!gif.open(&result.error) || !run(gifArguments(list, palette, plan, settings, gif.path()), 2) || !gif.finish(&result.error))
         return result;
-    }
     keepGoing(total);
     result.ok = true;
     return result;

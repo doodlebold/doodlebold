@@ -82,7 +82,8 @@ enum class WandSource {
 
 struct WandToolOptions {
     selection::WandMode mode = selection::WandMode::EnclosedTransparent;
-    int colourThreshold = 0;
+    // Of 255: takes in the shades a brush leaves in one colour, where 0 left specks. Settings saved keep theirs.
+    int colourThreshold = 16;
     int transparencyRange = 0;
     int gapTolerance = 0;
     WandSource source = WandSource::CurrentLayer;

@@ -21,3 +21,6 @@ race:QArrayData::reallocateUnaligned
 race:fromLocal8Bit(QChar*
 # - QProcess's table of its children, which the SIGCHLD handler reads on any thread.
 race:reapChildProcesses
+# Not suppressed, but kept from happening: with no TZ set, the C library reads the time zone again at each use, behind a lock the sanitizer
+# can't see (tzset_lock), and it shows as a race in tzset_internal wherever two threads ask for a file's time. The preset sets TZ, as it
+# stops at a test's first report, and this one hid a real race behind it.

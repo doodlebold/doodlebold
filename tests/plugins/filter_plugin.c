@@ -6,6 +6,7 @@
  *   HANG         "hang" never returns
  *   BAD_FILTERS  one good filter ("good", a copy) among filters the program must skip: a reach past the limit, too many settings,
  *                a slider with no range, a choice with no entries, a setting of no known kind, no apply(), and the id "good" again
+ *   SUFFIXES     "suffixes" is a copy with a slider for each kind of text a plugin may give after a value
  *   LATER_SIZE   "copy" and "shift" in structs larger than this header's, as a later version's plugin would build them
  */
 #include <doodlebold/format_plugin.h>
@@ -132,6 +133,25 @@ static const doodlebold_filter filters[] = {
     {sizeof(doodlebold_filter), "good", "Good again", NULL, 0, 0, NULL, copy_apply},
 };
 #define NAME "Filter bad"
+
+#elif defined(SUFFIXES)
+#define SUFFIXED(label, suffix) {sizeof(doodlebold_setting), DOODLEBOLD_SETTING_SLIDER, label, 0, 100, 0, 0, suffix, NULL}
+static const doodlebold_setting suffixed[] = {
+    SUFFIXED("Space", " px"),
+    SUFFIXED("No space", "%"),
+    SUFFIXED("More spaces", "   px  wide "),
+    SUFFIXED("Only spaces", " \t\r\n "),
+    SUFFIXED("Tab first", "\tpx"),
+    SUFFIXED("Line break first", "\npx\nwide"),
+    SUFFIXED("Space and lines", " px\nwide"),
+    /* 70 characters after the space, past the 64 that are shown. */
+    SUFFIXED("Too long", " 1234567890123456789012345678901234567890123456789012345678901234567890"),
+};
+
+static const doodlebold_filter filters[] = {
+    {sizeof(doodlebold_filter), "suffixes", "Suffixes", NULL, 0, sizeof suffixed / sizeof suffixed[0], suffixed, copy_apply},
+};
+#define NAME "Filter suffixes"
 
 #elif defined(LATER_SIZE)
 /* A filter as a later version of the header might have it: this one's fields, then one more. */

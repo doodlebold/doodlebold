@@ -965,10 +965,11 @@ TEST_P(QuickShapeLook, StartsAsPainted) {
             apart += d;
         }
     const double line = 200 * kPi * brushOf(GetParam()).sizePx();  // px it covers
-    // Levels of 255 a px of the line: only its edge's, which is much of so thin a line. The Pixel Art Pen's edge has no part
-    // pixels, so where the two round differently a whole pixel differs: 20 is one in 13 of the line's.
-    const double mostApart = GetParam() == ToolType::PixelArtPen ? 20.0 : 12.0;
-    EXPECT_LT(apart / line, mostApart) << touched << " px differ";
+    // Levels of 255 a px of the line: only its edge's, which is much of so thin a line. The Pixel Pen shows what it paints.
+    if (GetParam() == ToolType::PixelArtPen)
+        EXPECT_EQ(touched, 0);
+    else
+        EXPECT_LT(apart / line, 12.0) << touched << " px differ";
     stroke.cancel();
 }
 
@@ -976,6 +977,45 @@ INSTANTIATE_TEST_SUITE_P(LineTools, QuickShapeLook,
                          ::testing::Values(ToolType::Pencil, ToolType::Brush, ToolType::WaterColor, ToolType::Marker, ToolType::Eraser,
                                            ToolType::PixelArtPen),
                          [](const auto& test) { return toolTypeKey(test.param).toStdString(); });
+
+// The Pixel Pen's picture while a shape changes is the one its rest leaves, to the bit: pixel art shows every pixel that's off.
+TEST(QuickShape, PixelPenShowsWhatItPaints) {
+    std::vector<InputSample> drawn;
+    drawn.reserve(kCircle.size());
+    for (std::size_t i = 0; i < kCircle.size(); ++i)
+        drawn.push_back(sampleAt(kCircle[i], 0.15 + 0.8 * std::abs(std::sin(double(i) * 0.05)), PointerKind::Pen));
+    QuickShape circle = *recognizeShape(kCircle);
+    circle.width = 251.3;
+    circle.height = 163.7;
+    const std::vector<InputSample> path = shapeSamples(circle, drawn);
+    for (const int px : {1, 2, 3, 8})
+        for (const bool pressure : {false, true}) {
+            BrushSettings pen = defaultSettings(ToolType::PixelArtPen);
+            pen.size = px * 10;
+            pen.pressureSize = pressure;
+            pen.minSize = 0;
+            const auto after = [&](const std::function<void(StrokeController&)>& change) {
+                Document doc(kCanvas, Qt::white);
+                StrokeController stroke(&doc);
+                drawnStroke(stroke, drawn, pen);
+                change(stroke);
+                const QImage out = picture(doc);
+                stroke.cancel();
+                return out;
+            };
+            const QImage shown = after([&](StrokeController& s) {
+                s.showAlong(drawn, 0);
+                s.showAlong(path, 0);
+                EXPECT_TRUE(s.isShownAlong());
+            });
+            const QImage painted = after([&](StrokeController& s) { s.repaintAlong(path); });
+            int apart = 0;
+            for (int y = 0; y < painted.height(); ++y)
+                for (int x = 0; x < painted.width(); ++x)
+                    apart += painted.pixel(x, y) != shown.pixel(x, y);
+            EXPECT_EQ(apart, 0) << px << " px, size pressure " << (pressure ? "on" : "off");
+        }
+}
 
 // Paper and blot maps lie on the canvas: moved, the stroke shows them where the brush will, and doesn't carry their picture along.
 TEST(QuickShape, PaperStaysOnTheCanvas) {

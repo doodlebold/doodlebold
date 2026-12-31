@@ -79,8 +79,7 @@ bool isRoundTip(const BrushSettings& settings) {
 }
 
 SoftEdge softEdgeOf(const BrushSettings& settings) {
-    const bool soft = isRoundTip(settings) && settings.tool != ToolType::PixelArtPen;
-    return kSoftEdges[soft ? std::size_t(settings.edge) : kSoftEdges.size() - 1];
+    return kSoftEdges[isRoundTip(settings) ? std::size_t(settings.edge) : kSoftEdges.size() - 1];
 }
 
 // What a place on a stroke's path is painted with.
@@ -635,7 +634,6 @@ TileMap StrokeRibbon::laidAlong(const std::vector<InputSample>& path, const Stro
     const double reach = reachOf(m_settings);
     const std::vector<Piece> pieces = piecesOf(path, along);
     const bool round = isRoundTip(m_settings);
-    const bool wholePixels = m_settings.tool == ToolType::PixelArtPen;
     // For each px along the path, from `reach` before it starts to `reach` after it ends: where it lies on the ribbon, which stretches
     // with the path but not past its ends, so they stay round; and the stroke's edges there.
     struct Column {
@@ -719,7 +717,7 @@ TileMap StrokeRibbon::laidAlong(const std::vector<InputSample>& path, const Stro
                     edge = turned < leavesSin ? tip / (leavesCos * std::sqrt(1.0f - turned * turned) + leavesSin * turned) : tip;
                 }
                 const float in = edge - std::abs(away);
-                cover = wholePixels ? (in >= 0.0f ? 1.0f : 0.0f) : std::min((in - float(kEdgeInset)) / float(texel) + 0.5f, 1.0f);
+                cover = std::min((in - float(kEdgeInset)) / float(texel) + 0.5f, 1.0f);
                 if (cover <= 0.0f)
                     return;
             }

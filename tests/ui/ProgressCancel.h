@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QApplication>
+#include <QDir>
 #include <QFileInfo>
 #include <QProgressDialog>
 #include <QPushButton>
@@ -11,7 +12,8 @@
 namespace doodlebold::test {
 
 // While it lives, presses Cancel on the first progress dialog that shows, as a painter does, and keeps what the dialog said. With
-// `halfWritten`, only once that file is there, so the job is stopped while writing it. The job under test must outlast the dialog's delay
+// `halfWritten`, only once that file is there, or the temporary one beside it, named after it, that is written first: so the job is
+// stopped while writing it. The job under test must outlast the dialog's delay
 // (kProgressShowsAfterMs) by far: one that ends first shows none, and `pressed` stays false.
 class ProgressCancel {
 public:
@@ -29,7 +31,7 @@ private:
 
     void pressOnceShown() {
         auto* dialog = qobject_cast<QProgressDialog*>(QApplication::activeModalWidget());
-        if (pressed || !dialog || (!m_halfWritten.isEmpty() && !QFileInfo::exists(m_halfWritten)))
+        if (pressed || !dialog || (!m_halfWritten.isEmpty() && !beingWritten()))
             return;
         auto* cancel = dialog->findChild<QPushButton*>();
         if (!cancel)
@@ -38,6 +40,11 @@ private:
         text = dialog->labelText();
         pressed = true;
         cancel->click();
+    }
+
+    bool beingWritten() const {
+        const QFileInfo target(m_halfWritten);
+        return !target.dir().entryList({target.fileName() + QLatin1Char('*')}, QDir::Files).isEmpty();
     }
 
     QString m_halfWritten;

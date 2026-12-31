@@ -10,6 +10,7 @@
 #include <QCoreApplication>
 #include <QKeyEvent>
 #include <QPainter>
+#include <QUndoStack>
 
 #include <algorithm>
 #include <cmath>
@@ -428,31 +429,99 @@ void LassoTool::paintOverlay(QPainter& painter, const QTransform& docToWidget) {
     paintAnts(painter, path, 0);
 }
 
-void WandTool::press(const ToolPointer& p) {
-    Document* doc = host().toolDocument();
-    const WandToolOptions& o = host().toolBox()->fixedOptions().wand;
-    const QPoint seed = p.pixel();
-    if (!doc->rect().contains(seed))
-        return;
+namespace {
+
+selection::WandOptions wandSearch(const WandToolOptions& o) {
     selection::WandOptions wand;
     wand.mode = o.mode;
     wand.colourThreshold = o.colourThreshold;
     wand.transparencyRange = o.transparencyRange;
     wand.gapTolerance = o.gapTolerance;
     wand.antialias = o.antialias;
-    SelectionMask mask;
-    if (o.source == WandSource::MergedImage) {
-        mask = selection::magicWand(doc->mergedImage(), seed, wand);
-    } else {
-        const LayerNode* layer = doc->currentLayer();
-        if (!layer || layer->isFolder()) {
-            host().toolMessage(tr("The Magic Wand needs a layer with pixels."));
-            return;
-        }
-        mask = selection::magicWand(layer->pixels, seed, wand);
+    return wand;
+}
+
+// A key of its own for each click, so its tuning joins its undo step and no other.
+int nextWandKey() {
+    constexpr int kFirstKey = 0x57410000;  // "WA" in its upper half: apart from the keys of other edits that merge
+    static int key = kFirstKey;
+    return ++key;
+}
+
+}
+
+WandTool::WandTool(ToolHost& host) : CanvasTool(host) {
+    QObject::connect(host.toolBox(), &ToolBox::fixedOptionsChanged, &m_context, [this] { followOptions(); });
+    Document* doc = host.toolDocument();
+    QObject::connect(doc->undoStack(), &QUndoStack::indexChanged, &m_context, [this] {
+        if (!m_selecting)
+            forgetClick();
+    });
+    QObject::connect(doc, &Document::currentFrameChanged, &m_context, [this] { forgetClick(); });
+}
+
+void WandTool::press(const ToolPointer& p) {
+    Document* doc = host().toolDocument();
+    const QPoint seed = p.pixel();
+    if (!doc->rect().contains(seed))
+        return;
+    forgetClick();
+    Click click{seed, doc->currentLayerId(), doc->selection(), combineModeFor(p.modifiers), host().toolBox()->fixedOptions().wand,
+                {},   nextWandKey()};
+    const std::optional<TiledImage> source = sourceOf(click);
+    if (!source)
+        return;
+    m_click = std::move(click);
+    setSelection(selection::magicWand(*source, seed, wandSearch(m_click->options)), m_click->combine);
+}
+
+// What the click looks at, or none, with the reason told.
+std::optional<TiledImage> WandTool::sourceOf(Click& click) {
+    const Document* doc = host().toolDocument();
+    if (click.options.source == WandSource::MergedImage) {
+        if (!click.merged)
+            click.merged = doc->mergedImage();
+        return click.merged;
     }
-    report(host(), doc->setSelection(std::move(mask), combineModeFor(p.modifiers)));
+    const LayerNode* layer = doc->layer(click.layer);
+    if (!layer || layer->isFolder()) {
+        host().toolMessage(tr("The Magic Wand needs a layer with pixels."));
+        return std::nullopt;
+    }
+    return layer->pixels;
+}
+
+void WandTool::setSelection(SelectionMask selection, selection::CombineMode mode) {
+    m_selecting = true;
+    report(host(), host().toolDocument()->setSelection(std::move(selection), mode, {}, m_click->mergeKey));
+    m_selecting = false;
     host().toolChanged();
 }
 
+// Every open canvas's tools hear the one ToolBox: only the canvas worked in follows it.
+void WandTool::followOptions() {
+    const WandToolOptions& options = host().toolBox()->fixedOptions().wand;
+    if (!m_click || options == m_click->options || !host().isCurrentCanvas())
+        return;
+    m_click->options = options;
+    std::optional<TiledImage> source = sourceOf(*m_click);
+    if (!source)
+        return;
+    if (!m_worker)
+        m_worker = std::make_unique<selection::WandWorker>(
+            [this] { QMetaObject::invokeMethod(&m_context, [this] { landTuning(); }, Qt::QueuedConnection); });
+    m_worker->want({std::move(*source), m_click->seed, wandSearch(options), m_click->before, m_click->combine});
+}
+
+void WandTool::landTuning() {
+    std::vector<selection::WandWorker::Done> done = m_worker->takeDone();
+    if (m_click && !done.empty() && done.back().selection)
+        setSelection(std::move(*done.back().selection), selection::CombineMode::Replace);  // combined already
+}
+
+void WandTool::forgetClick() {
+    m_click.reset();
+    if (m_worker)
+        m_worker->drop();
+}
 }

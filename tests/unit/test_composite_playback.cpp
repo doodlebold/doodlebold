@@ -113,8 +113,10 @@ Sent sentToVideo(const Document& doc, qint64 keptBytes = kKeptPictureBytes) {
     program.write("#!/bin/sh\nexec cat > '" + into.toUtf8() + "'\n");
     program.close();
     program.setPermissions(program.permissions() | QFileDevice::ExeOwner | QFileDevice::ExeUser);
+    EncodeSettings settings;
+    settings.output = dir.filePath(QStringLiteral("a.mp4"));
     const AnimationExportResult done = exportAnimation(
-        tools, planAnimationExport(doc.animation(), doc.size()), {}, {},
+        tools, planAnimationExport(doc.animation(), doc.size()), settings, {},
         [&](int beat) {
             ++sent.composed;
             return animation_ops::exportedBeat(doc.state(), beat);

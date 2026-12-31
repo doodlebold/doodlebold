@@ -231,7 +231,8 @@ std::uint64_t checksumOf(WandMode mode, int gap) {
 }
 
 // Written with the wand as it was before its whole-canvas passes went to the workers and skipped what couldn't change: the masks
-// must stay the same to the last value, on one thread and on all of them.
+// must stay the same to the last value, on one thread and on all of them. Transparent Area's and those of a connected area with a gap
+// were written again when the search began to reach under soft lines and into corners.
 TEST(AreaFinding, MasksMatchChecksums) {
     struct Expected {
         WandMode mode;
@@ -239,9 +240,9 @@ TEST(AreaFinding, MasksMatchChecksums) {
         std::uint64_t checksum;
     };
     const Expected expected[] = {
-        {WandMode::SimilarColour, 0, 0xf65d69b6d982a1f1ull},       {WandMode::SimilarColour, 3, 0xe42cd9984967f655ull},
-        {WandMode::SimilarColour, 8, 0xabaca7f5f33a2255ull},       {WandMode::EnclosedTransparent, 0, 0x360048d3ee59a165ull},
-        {WandMode::EnclosedTransparent, 3, 0x727de15abb468aadull}, {WandMode::EnclosedTransparent, 8, 0x7540b0f05fa25eb5ull},
+        {WandMode::SimilarColour, 0, 0xf65d69b6d982a1f1ull},       {WandMode::SimilarColour, 3, 0xd991cecba513e675ull},
+        {WandMode::SimilarColour, 8, 0x8347cf5fc11c0fe9ull},       {WandMode::EnclosedTransparent, 0, 0xe19b65e9faa4011dull},
+        {WandMode::EnclosedTransparent, 3, 0x9ae32fa32825ef15ull}, {WandMode::EnclosedTransparent, 8, 0x1ac492291021fda5ull},
         {WandMode::AllSimilar, 0, 0x2fb07f74be531f75ull},          {WandMode::AllSimilar, 8, 0x2fb07f74be531f75ull},
     };
     for (const int cores : {1, 0}) {
@@ -324,7 +325,7 @@ TEST(AreaFinding, MasksKeepTheirTilesOnAnyThreadCount) {
         {false, {191, 127}, WandMode::EnclosedTransparent, 0, 0xa37150a330f800a5ull},
         {true, {191, 127}, WandMode::SimilarColour, 0, 0xa37150a330f800a5ull},
     };
-    constexpr std::uint64_t kRings[] = {0x134a3fa662ba0299ull, 0x18dabc284158915dull, 0xb86d609721ca2935ull};
+    constexpr std::uint64_t kRings[] = {0x134a3fa662ba0299ull, 0xf6d3e55929747555ull, 0xb86d609721ca2935ull};
     const TiledImage rings = wandGround();
     for (const int cores : {1, 0}) {
         cpu_cores::setLimit(cores);

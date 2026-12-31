@@ -343,7 +343,8 @@
       },
       "environment": {
         "TSAN_SYMBOLIZER_PATH": "${sourceDir}/tools/sanitizer-symbolizer/addr2line",
-        "TSAN_OPTIONS": "suppressions=${sourceDir}/tools/sanitizer-suppressions/tsan.supp:second_deadlock_stack=1:halt_on_error=1"
+        "TSAN_OPTIONS": "suppressions=${sourceDir}/tools/sanitizer-suppressions/tsan.supp:second_deadlock_stack=1:halt_on_error=1",
+        "TZ": "UTC"
       }
     },
     {
