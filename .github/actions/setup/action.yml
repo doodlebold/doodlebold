@@ -24,7 +24,8 @@ runs:
         cache: true
 
     - name: Visual Studio environment (Windows)
-      # Puts cl and Ninja on the PATH, for the presets' Ninja generator.
+      # Clang has no C++ library or Windows SDK of its own on Windows: this points it at Visual Studio's, and puts Ninja on the
+      # PATH for the presets. The compiler is Clang, which the next step installs.
       if: inputs.platform == 'windows'
       uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756  # v1.13.0
 
