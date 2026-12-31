@@ -29,7 +29,7 @@ Without it CMake drops the preset's settings as it changes the compiler, so a sa
 | Build an RPM and install it | `cmake --workflow --preset fedora-rpm`, then `sudo dnf install build-linux-release/*.rpm` | |
 | Build the Windows zip on Windows | `cmake --workflow --preset windows-zip` (a Developer prompt, `VCPKG_ROOT` set, LLVM's `bin` on the `PATH`) | |
 | Build and test on Windows | `cmake --workflow --preset windows-clang`, then `ctest --preset windows-clang-brush-pixels` for every brush-pixel case (the same prompt) | |
-| Look for memory errors on Windows (the plugin helper and the plugins are left out, as on Linux) | `cmake --workflow --preset windows-address-sanitizer` (the same prompt). Two `CrashReport` tests fail in it: they crash on purpose, and the sanitizer stops them first | 45 minutes after a build |
+| Look for memory errors on Windows (the plugin helper and the plugins are left out, as on Linux) | `cmake --workflow --preset windows-address-sanitizer` (the same prompt) | 35 minutes after a build |
 | See whether a change made painting faster | `tools/compare_brush_speed.py` | 1 minute, plus building |
 | Check that painting keeps within its speed budget, on a quiet machine | `cmake --workflow --preset linux-speed-budget` | |
 | Check the formatting and clang-tidy of the lines a branch changed | `tools/lint_changed.py`, after an everyday build | Seconds |

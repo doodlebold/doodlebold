@@ -44,6 +44,11 @@ QString crashAChild(const char* how) {
     // Not sharded as this run is, or the child's one test would be in another shard and it would run none.
     environment.remove(QStringLiteral("GTEST_TOTAL_SHARDS"));
     environment.remove(QStringLiteral("GTEST_SHARD_INDEX"));
+#if defined(Q_OS_WIN) && defined(__SANITIZE_ADDRESS__)
+    // On Windows the address sanitizer takes a crash itself and never calls the program's own handler, which is what's tested here.
+    const QString sanitizer = QStringLiteral("ASAN_OPTIONS");
+    environment.insert(sanitizer, environment.value(sanitizer) + QStringLiteral(":handle_segv=0"));  // the last one given counts
+#endif
     QProcess child;
     child.setProcessEnvironment(environment);
     // gtest's own catching off, or the crash would be a failed test and never reach the handler.
