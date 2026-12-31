@@ -7,9 +7,9 @@ include(GoogleTest)
 option(DOODLEBOLD_BUILD_BENCHES "Build the benches and hand-run probes, and their speed-budget tests" OFF)
 
 # Test code compiles at -O1 without debug info, about half the time; the code under test keeps its own flags.
-add_compile_options("$<$<AND:$<CONFIG:RelWithDebInfo>,$<CXX_COMPILER_ID:GNU,Clang>>:-O1>")
+add_compile_options("$<$<AND:$<CONFIG:RelWithDebInfo>,$<CXX_COMPILER_ID:Clang>>:-O1>")
 if(NOT MSVC)  # clang-cl, which is Clang and MSVC both, knows no -g0
-  add_compile_options("$<$<AND:$<CONFIG:RelWithDebInfo>,$<CXX_COMPILER_ID:GNU,Clang>>:-g0>")
+  add_compile_options("$<$<AND:$<CONFIG:RelWithDebInfo>,$<CXX_COMPILER_ID:Clang>>:-g0>")
 endif()
 
 add_executable(doodlebold_unit_tests
@@ -361,7 +361,7 @@ if(DOODLEBOLD_BUILD_BENCHES)
   target_link_libraries(doodlebold_lossless_tile_bench PRIVATE doodlebold_core)
   doodlebold_set_warnings(doodlebold_lossless_tile_bench)
   # The packings it times are the code under test: built as the library is (-O2), not as test code (-O1, above).
-  target_compile_options(doodlebold_lossless_tile_bench PRIVATE "$<$<AND:$<CONFIG:RelWithDebInfo>,$<CXX_COMPILER_ID:GNU,Clang>>:-O2>")
+  target_compile_options(doodlebold_lossless_tile_bench PRIVATE "$<$<AND:$<CONFIG:RelWithDebInfo>,$<CXX_COMPILER_ID:Clang>>:-O2>")
 
   add_executable(doodlebold_tile_size_bench unit/tile_size_bench.cpp)
   target_link_libraries(doodlebold_tile_size_bench PRIVATE doodlebold_core)
